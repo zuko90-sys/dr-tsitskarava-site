@@ -186,23 +186,23 @@ function access(counters: Record<CounterId, number>, rules: RulesConfig, ctx: Ev
   if (counters.qualifyingShifts < rules.rookieShifts) {
     return {
       ...base, toRecover: 0, state: 'open', reason: 'newcomer',
-      title: 'Раннее окно открыто',
-      sub: `Первые ${rules.rookieShifts} смен ты бронируешь в раннем окне наравне с самыми надёжными.`,
+      title: 'Раннее планирование открыто',
+      sub: `Первые ${rules.rookieShifts} смен ты планируешь выходы раньше остальных, как самые надёжные курьеры.`,
     };
   }
 
   if (!below) {
     return {
       ...base, state: 'open', reason: 'reliable',
-      title: 'Раннее окно открыто',
-      sub: 'Часть слотов следующей недели открыта тебе на сутки раньше — с четверга 12:00.',
+      title: 'Раннее планирование открыто',
+      sub: 'Часть выходов на следующую неделю ты можешь запланировать на сутки раньше, с четверга 12:00.',
     };
   }
 
   return {
     ...base, state: 'paused', reason: 'below',
-    title: 'Раннее окно на паузе',
-    sub: `Надёжность ${pct}% при пороге ${r.thresholdPct}%. Слоты откроются тебе в пятницу 12:00, вместе со всеми. Заказы и оплата не меняются.`,
+    title: 'Раннее планирование на паузе',
+    sub: `Надёжность ${pct}% при пороге ${r.thresholdPct}%. Выходы на следующую неделю ты сможешь запланировать в пятницу с 12:00, вместе со всеми. Заказы и оплата не меняются.`,
   };
 }
 
@@ -274,7 +274,7 @@ function praise(events: CourierEvent[], rules: RulesConfig): Praise[] {
   }
   return [
     ...rules.compliments.map((c) => ({ id: c.id, label: c.label, count: counts.get(c.id) ?? 0 })),
-    { id: 'kudos', label: 'Спасибо с точки', count: counts.get('kudos') ?? 0 },
+    { id: 'kudos', label: 'Спасибо от коллег', count: counts.get('kudos') ?? 0 },
   ]
     .filter((p) => p.count > 0)
     .sort((a, b) => b.count - a.count);
@@ -381,7 +381,7 @@ function buildFeed(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateCont
         at: e.at, kind: 'excused', text: rule.label,
         detail: isExcused(e)
           ? `Не учтено — ${lowFirst(excuse?.label ?? 'не по твоей вине')}`
-          : 'Не учтено — худшая оценка недели в счёт не идёт',
+          : 'Не учтено — худшая оценка недели',
         delta: rule.add, count: 1, icon: 'shield',
       });
     } else if (e.type === 'kudos') {
@@ -409,7 +409,7 @@ function buildFeed(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateCont
       if (was && !was.earned && badge.earned) {
         out.push({
           at: e.at, kind: 'badge', text: `Знак «${plainName(badge.name)}»`,
-          detail: 'Получен — и остаётся с тобой', delta: 0, count: 1, icon: badge.icon,
+          detail: 'Получен. Знак остаётся у тебя', delta: 0, count: 1, icon: badge.icon,
         });
       }
     }
@@ -440,7 +440,7 @@ function buildFeed(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateCont
     if (!prev.load.rest && next.load.rest) {
       out.push({
         at: e.at, kind: 'rest', text: `${next.load.daysInRow} дней подряд`,
-        detail: 'Пора выходной. Отказ от завтрашнего слота сегодня бесплатен.',
+        detail: 'Пора отдохнуть. Завтрашний выход сегодня можно отменить бесплатно.',
         delta: 0, count: 1, icon: 'moon',
       });
     }
@@ -476,8 +476,8 @@ function buildNudges(core: Core): Nudge[] {
   if (core.access.state === 'paused' && core.access.pct !== null) {
     const n = core.access.toRecover;
     out.push({
-      text: 'Раннее окно бронирования',
-      detail: `Надёжность ${core.access.pct}% из ${core.access.thresholdPct}% — ещё ${n} ${n === 1 ? 'выход' : n < 5 ? 'выхода' : 'выходов'} без пропуска`,
+      text: 'Раннее планирование выходов',
+      detail: `Надёжность ${core.access.pct}% из ${core.access.thresholdPct}%, нужно ещё ${n} ${n === 1 ? 'выход' : n < 5 ? 'выхода' : 'выходов'} без пропуска`,
       icon: 'lock',
       pct: Math.min(99, Math.round((core.access.pct / core.access.thresholdPct) * 100)),
     });

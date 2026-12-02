@@ -11,7 +11,7 @@ import {
    поэтому здесь тестируется сама логика, без браузера. */
 
 const complaints = () => disputable(getState().events).filter((d) => d.label.includes('Жалоба'));
-const noShows = () => disputable(getState().events).filter((d) => d.label.includes('Неявка'));
+const noShows = () => disputable(getState().events).filter((d) => d.label.includes('Пропущенный выход'));
 
 describe('спорные события', () => {
   it('находит всё, что идёт в минус, и ничего лишнего', () => {
@@ -32,7 +32,7 @@ describe('спорные события', () => {
     expect(found[0].delta).toBe(-5);
     expect(found[0].scope).toBe('order');
     expect(found[2].scope).toBe('slot');
-    expect(found[2].effect).toBe('идёт в надёжность слотов');
+    expect(found[2].effect).toBe('учитывается в надёжности выходов');
   });
 
   it('уже неучтённые события остаются в списке — с причиной', () => {
@@ -44,7 +44,7 @@ describe('спорные события', () => {
   it('в просевшей неделе есть что оспорить: 3 жалобы и 2 неявки', () => {
     const found = disputable(scenarioById('dip').events);
     expect(found.filter((d) => d.label.includes('Жалоба'))).toHaveLength(3);
-    expect(found.filter((d) => d.label.includes('Неявка'))).toHaveLength(2);
+    expect(found.filter((d) => d.label.includes('Пропущенный выход'))).toHaveLength(2);
   });
 
   it('причины предлагаются по делу: слоту — свои, заказу — свои', () => {
@@ -142,7 +142,7 @@ describe('хранилище: не по моей вине', () => {
     expect(access.state).toBe('open');   // 17 из 18 — 94%
     expect(access.booked).toBe(18);
     expect(getState().snapshot.weekPoints).toBe(points);
-    expect(getState().snapshot.feed.some((f) => f.kind === 'access' && f.text === 'Раннее окно открыто')).toBe(false);
+    expect(getState().snapshot.feed.some((f) => f.kind === 'access' && f.text === 'Раннее планирование открыто')).toBe(false);
   });
 
   it('заявки на события, добавленные симулятором, тоже работают', () => {

@@ -60,7 +60,7 @@ export function disputable(events: CourierEvent[]): Disputable[] {
     out.push({
       index, at: e.at, label: rule?.label ?? e.type, delta,
       scope: slot ? 'slot' : 'order',
-      effect: slot ? 'идёт в надёжность слотов' : `${delta > 0 ? '+' : ''}${delta} к баллу`,
+      effect: slot ? 'учитывается в надёжности выходов' : `${delta > 0 ? '+' : ''}${delta} к баллу`,
       excused: isExcused(e) ? (e as { excused?: ExcuseId }).excused : undefined,
     });
   });

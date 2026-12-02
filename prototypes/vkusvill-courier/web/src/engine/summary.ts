@@ -22,18 +22,18 @@ export function summarize(core: Core, feed: FeedEntry[], nudges: Nudge[], rules:
   }
 
   const issues: string[] = [];
-  if (c.missedSlots > 0) issues.push(`${count(c.missedSlots, 'неявка', 'неявки', 'неявок')} на слот`);
+  if (c.missedSlots > 0) issues.push(count(c.missedSlots, 'пропущенный выход', 'пропущенных выхода', 'пропущенных выходов'));
   if (c.damageComplaints > 0) issues.push(`${count(c.damageComplaints, 'жалоба', 'жалобы', 'жалоб')} на упаковку`);
   if (c.lowRatings >= 2) issues.push(`${count(c.lowRatings, 'оценка', 'оценки', 'оценок')} ниже четырёх`);
 
   const windowPhrase = core.access.reason === 'newcomer'
     ? `первые ${rules.rookieShifts} смен тебя ни с кем не сравнивают`
     : core.access.state === 'open'
-      ? 'раннее окно бронирования открыто'
-      : 'раннее окно бронирования на паузе';
+      ? 'раннее планирование выходов открыто'
+      : 'раннее планирование выходов на паузе';
 
   parts.push(issues.length > 0
-    ? `${cap(issues.join(', '))} — балл недели ${core.weekPoints}, ${windowPhrase}.`
+    ? `${cap(issues.join(', '))}. Балл недели ${core.weekPoints}, ${windowPhrase}.`
     : `Балл недели ${core.weekPoints}, ${windowPhrase}.`);
 
   // Сравнение только с собой: чужих цифр в сводке нет
@@ -55,15 +55,15 @@ export function summarize(core: Core, feed: FeedEntry[], nudges: Nudge[], rules:
   });
   if (wins.length > 0) parts.push(`Закрыто за неделю: ${wins.join(', ')}.`);
 
-  // «Ближе всего» — буквально: порог с наибольшей долей пройденного
+  // Ближе всего — порог с наибольшей долей пройденного
   const next = [...nudges].sort((a, b) => b.pct - a.pct)[0];
   if (next) {
     const what = next.text === core.goal.title ? 'цель недели' : low(next.text);
-    parts.push(`Ближе всего — ${what}: ${low(next.detail)}.`);
+    parts.push(`Ближе всего: ${what}, ${low(next.detail)}.`);
   }
 
   if (core.load.rest) {
-    parts.push(`${count(core.load.daysInRow, 'день', 'дня', 'дней')} подряд — возьми выходной: отказ от завтрашнего слота сегодня бесплатен.`);
+    parts.push(`${cap(count(core.load.daysInRow, 'день', 'дня', 'дней'))} подряд. Пора отдохнуть: завтрашний выход сегодня можно отменить бесплатно.`);
   }
 
   return parts.join(' ');

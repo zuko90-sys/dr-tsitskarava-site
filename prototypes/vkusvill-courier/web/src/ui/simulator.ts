@@ -11,9 +11,9 @@ interface Button {
 
 const COLLEAGUES = ['Марина К.', 'Тимур А.', 'Женя Л.', 'Настя Ш.'];
 const THANKS = [
-  'Спасибо, что подменил на вечернем слоте',
+  'Спасибо, что подменил на вечернем выходе',
   'Выручил с тарой, я бы не успела',
-  'Довёз мой забытый заказ — спасибо',
+  'Довёз мой забытый заказ, спасибо',
   'Спасибо за помощь с новичком',
 ];
 const LESSONS = ['Упаковка хрупкого', 'Сложные адреса и домофоны', 'Что делать при падении', 'Холодовая цепь в жару'];
@@ -23,14 +23,14 @@ const pick = <T,>(arr: T[]): T => arr[getState().events.length % arr.length];
 
 const GROUPS: { label: string; items: Button[] }[] = [
   {
-    label: 'Смена и слоты',
+    label: 'Смена и выходы',
     items: [
       { label: 'Закрыл смену', hint: '+12 · закрывает день', make: () => ({ type: 'shift_closed', at: today(), clean: true }) },
       { label: 'Смена с замечанием', hint: '+6', make: () => ({ type: 'shift_closed', at: today(), clean: false }) },
-      { label: 'Вышел на слот', hint: 'в надёжность', make: () => ({ type: 'slot_attended', at: today() }) },
-      { label: 'Отказался за сутки', hint: 'бесплатно', make: () => ({ type: 'slot_missed', at: today(), warnedAhead: true }) },
-      { label: 'Отказался поздно', hint: '½ пропуска', minus: true, make: () => ({ type: 'slot_missed', at: today(), warnedAhead: true, late: true }) },
-      { label: 'Не вышел на слот', hint: 'пропуск', minus: true, make: () => ({ type: 'slot_missed', at: today(), warnedAhead: false }) },
+      { label: 'Вышел по плану', hint: 'в надёжность', make: () => ({ type: 'slot_attended', at: today() }) },
+      { label: 'Отменил выход за сутки', hint: 'бесплатно', make: () => ({ type: 'slot_missed', at: today(), warnedAhead: true }) },
+      { label: 'Отменил выход поздно', hint: '½ пропуска', minus: true, make: () => ({ type: 'slot_missed', at: today(), warnedAhead: true, late: true }) },
+      { label: 'Пропустил выход', hint: 'пропуск', minus: true, make: () => ({ type: 'slot_missed', at: today(), warnedAhead: false }) },
     ],
   },
   {
@@ -46,7 +46,7 @@ const GROUPS: { label: string; items: Button[] }[] = [
     ],
   },
   {
-    label: 'Тара, люди, обучение',
+    label: 'Тара, коллеги, обучение',
     items: [
       { label: 'Вся тара сдана', hint: '+4', make: () => ({ type: 'tare_returned', at: today(), all: true }) },
       { label: 'Тара сдана не вся', hint: '0', minus: true, make: () => ({ type: 'tare_returned', at: today(), all: false }) },
@@ -66,9 +66,9 @@ export function renderSimulator(): string {
 
   return '<aside class="sim" aria-label="Симулятор событий">'
     + '<h2>Подать событие</h2>'
-    + '<p class="sim__lead">Всё на экране пересчитывается из журнала событий. '
-    + 'Нажмите любую кнопку и посмотрите, что изменится: балл, знаки, надёжность слотов, раннее окно. '
-    + `Сейчас в журнале ${today()}: «Закрыл смену» завершает день, дальше идёт следующий.</p>`
+    + '<p class="sim__lead">Всё на экране считается из журнала событий. '
+    + 'Нажмите любую кнопку, и балл, знаки, надёжность выходов и раннее планирование пересчитаются. '
+    + `Сейчас в журнале ${today()}. Кнопка «Закрыл смену» завершает день.</p>`
     + GROUPS.map((g, gi) => `<div class="sim__group"><p class="sim__label">${g.label}</p><div class="sim__row">`
       + g.items.map((b, bi) => `<button class="ev${b.minus ? ' ev--minus' : ''}" type="button" `
         + `data-ev="${gi}:${bi}">${b.label}${b.hint ? ` <b>${b.hint}</b>` : ''}</button>`).join('')
@@ -77,8 +77,8 @@ export function renderSimulator(): string {
     + `<b class="num">${base}</b></div>`
     + '<div class="sim__stat"><span>Балл недели</span>'
     + `<b class="num">${s.snapshot.weekPoints}</b></div>`
-    + '<div class="sim__stat"><span>Надёжность слотов</span>'
-    + `<b class="num">${a.pct === null ? '—' : `${a.pct}%`}${a.state === 'paused' ? ' · окно на паузе' : ''}</b></div>`
+    + '<div class="sim__stat"><span>Надёжность выходов</span>'
+    + `<b class="num">${a.pct === null ? '—' : `${a.pct}%`}${a.state === 'paused' ? ' · планирование на паузе' : ''}</b></div>`
     + '<div class="sim__stat"><span>Дней подряд · часов</span>'
     + `<b class="num">${s.snapshot.load.daysInRow} · ${s.snapshot.load.hours}</b></div>`
     + '<div class="sim__foot">'

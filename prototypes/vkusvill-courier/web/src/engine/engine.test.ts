@@ -292,7 +292,7 @@ describe('раннее окно бронирования', () => {
     const s = run([], { slotsBefore: { booked: 20, kept: 17 } });
     expect(s.access.toRecover).toBe(10);                    // (17+10)/(20+10) = 90%
     expect(s.access.sub).toContain('оплата не меняются');
-    expect(s.nudges[0].text).toBe('Раннее окно бронирования');
+    expect(s.nudges[0].text).toBe('Раннее планирование выходов');
     expect(s.nudges[0].detail).toContain('ещё 10 выходов');
   });
 
@@ -305,7 +305,7 @@ describe('раннее окно бронирования', () => {
   it('смена состояния окна попадает в ленту', () => {
     const s = run([noShow(), noShow('Ср'), noShow('Чт')], { slotsBefore: { booked: 15, kept: 15 } });
     const row = s.feed.find((f) => f.kind === 'access')!;
-    expect(row.text).toBe('Раннее окно на паузе');
+    expect(row.text).toBe('Раннее планирование на паузе');
     expect(row.at).toBe('Ср');   // 15/17 — первая неявка ещё в пороге, вторая уже нет
   });
 });
@@ -320,7 +320,7 @@ describe('что подтянуть', () => {
       { type: 'slot_missed', at: 'Вт', warnedAhead: false },
       { type: 'slot_missed', at: 'Чт', warnedAhead: false },
     ]);
-    expect(s.fixes[0].title).toBe('Неявок на слот: 2');
+    expect(s.fixes[0].title).toBe('Пропущенных выходов: 2');
   });
 
   it('инцидент сюда не попадает: падение — не то, что подтягивают', () => {
@@ -474,7 +474,7 @@ describe('лента', () => {
       { slotsBefore: { booked: 30, kept: 30 } },
     );
     expect(s.feed).toHaveLength(1);
-    expect(s.feed[0].text).toBe('Неявка на слот');
+    expect(s.feed[0].text).toBe('Пропущенный выход');
     expect(s.feed[0].detail).toContain('Баллы не снимаются');
     expect(s.feed[0].delta).toBe(0);
   });
@@ -674,15 +674,15 @@ describe('неделя словами', () => {
   it('называет смены, доставки, оценку и своё среднее', () => {
     const s = scenario('steady');
     expect(s.summary).toContain('5 смен, 64 доставки, средняя оценка 4,97');
-    expect(s.summary).toContain('раннее окно бронирования открыто');
+    expect(s.summary).toContain('раннее планирование выходов открыто');
     expect(s.summary).toContain('Твоё среднее за прошлые недели — 153');
   });
 
   it('в просевшей неделе перечисляет, что не так, и говорит про инцидент', () => {
     const s = scenario('dip');
-    expect(s.summary).toContain('2 неявки на слот');
+    expect(s.summary).toContain('2 пропущенных выхода');
     expect(s.summary).toContain('3 жалобы на упаковку');
-    expect(s.summary).toContain('раннее окно бронирования на паузе');
+    expect(s.summary).toContain('раннее планирование выходов на паузе');
     expect(s.summary).toContain('Инцидент баллов не отнял и знаков не обнулил');
   });
 

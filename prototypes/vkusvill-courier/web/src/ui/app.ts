@@ -69,9 +69,9 @@ function shell(state: AppState): string {
     + renderSimulator()
     + '</div>'
 
-    + '<p class="hint">Слева — приложение, справа — симулятор событий. '
-    + 'Всё, что вы видите на экране, посчитано движком правил из журнала: '
-    + 'нажмите любое событие и цифры пересчитаются. Знаки в «Прогрессе» нажимаются.'
+    + '<p class="hint">Слева приложение, справа симулятор событий. '
+    + 'Все цифры на экране движок правил считает из журнала: '
+    + 'нажмите любое событие, и они пересчитаются. На знаки в «Прогрессе» можно нажать.'
     + (isIos() ? ' На iPhone страницу можно поставить на экран «Домой»: Поделиться → «На экран „Домой“».' : '')
     + '</p>';
 }
@@ -143,7 +143,7 @@ export function start(root: HTMLElement): void {
     const resolve = target.closest<HTMLElement>('[data-appeal-resolve]');
     if (resolve) { resolveAppeal(Number(resolve.dataset.appealResolve)); return; }
 
-    if (target.closest('[data-rest]')) { takeRest(); toast('Завтрашний слот освобождён заранее: бесплатно, в надёжность не идёт.'); return; }
+    if (target.closest('[data-rest]')) { takeRest(); toast('Завтрашний выход отменён заранее. Это бесплатно и в надёжности не учитывается.'); return; }
     if (target.closest('[data-ack]')) { ackIncident(); return; }
     if (target.closest('[data-league]')) {
       toggleLeague();
@@ -159,7 +159,7 @@ export function start(root: HTMLElement): void {
     const check = target.closest<HTMLElement>('[data-check]');
     if (check) { toggleCheck(Number(check.dataset.check)); return; }
     if (target.closest('[data-call]')) {
-      toast('В демо звонки отключены. В настоящем приложении здесь набирается наставник.');
+      toast('В демо звонки отключены. В настоящем приложении отсюда можно позвонить наставнику.');
       return;
     }
 
