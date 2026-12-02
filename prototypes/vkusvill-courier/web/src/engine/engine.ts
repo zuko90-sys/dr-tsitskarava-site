@@ -2,8 +2,8 @@ import { adjacent } from './days';
 import { summarize } from './summary';
 import type {
   AccessState, BadgeRule, BadgeState, BucketId, CounterId, CourierEvent,
-  EvaluateContext, FeedEntry, LeagueRow, LevelState, LoadState, Match, Nudge,
-  PointRule, Praise, RulesConfig, Snapshot,
+  EvaluateContext, FeedEntry, LeagueState, LevelState, LoadState, Match, Nudge,
+  PointRule, Praise, RulesConfig, Snapshot, Third,
 } from './types';
 
 /* ─────────────────────────── ХЕЛПЕРЫ ─────────────────────────── */
@@ -29,6 +29,23 @@ export function isExcused(event: CourierEvent): boolean {
   return (event as { excused?: string }).excused !== undefined;
 }
 
+/**
+ * Худшая оценка недели в счёт не идёт: оценки шумны, и одна злая единица
+ * не должна определять неделю. Возвращает позицию такой оценки в журнале
+ * или −1, если отбрасывать нечего.
+ */
+export function forgivenRating(events: CourierEvent[], rules: RulesConfig): number {
+  let worst = rules.ratings.dropWorstBelow;
+  let index = -1;
+  events.forEach((e, i) => {
+    if (e.type === 'rating' && !isExcused(e) && e.stars < worst) {
+      worst = e.stars;
+      index = i;
+    }
+  });
+  return index;
+}
+
 function clampPct(done: number, need: number): number {
   if (need <= 0) return 100;
   return Math.max(0, Math.min(100, Math.round((done / need) * 100)));
@@ -36,25 +53,34 @@ function clampPct(done: number, need: number): number {
 
 /* ─────────────────────────── СЧЁТЧИКИ ─────────────────────────── */
 
-function countAll(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateContext): Record<CounterId, number> {
+function countAll(
+  events: CourierEvent[], forgiven: number, rules: RulesConfig, ctx: EvaluateContext,
+): Record<CounterId, number> {
   const c: Record<CounterId, number> = {
-    missedSlots: 0, attendedSlots: 0, damageComplaints: 0, incidents: 0,
+    missedSlots: 0, lateCancels: 0, attendedSlots: 0, damageComplaints: 0, incidents: 0,
     lowRatings: 0, deliveries: 0, cleanDeliveries: 0, shifts: 0, cleanShifts: 0, qualifyingShifts: 0,
     hours: 0, excused: 0, kudos: 0,
   };
-  for (const e of events) {
-    if (isExcused(e)) { c.excused++; continue; }
+  events.forEach((e, i) => {
+    if (isExcused(e)) { c.excused++; return; }
+    if (i === forgiven) return;
     switch (e.type) {
-      case 'slot_missed': if (!e.warnedAhead) c.missedSlots++; break;
+      case 'slot_missed':
+        if (!e.warnedAhead) c.missedSlots++;
+        else if (e.late) c.lateCancels++;
+        break;
       case 'slot_attended': c.attendedSlots++; break;
       case 'complaint': if (e.kind === 'damage') c.damageComplaints++; break;
       case 'incident': c.incidents++; break;
       case 'rating': if (e.stars < 4) c.lowRatings++; break;
-      case 'delivery': c.deliveries++; if (e.clean) c.cleanDeliveries++; break;
+      case 'delivery': c.deliveries++; break;
       case 'shift_closed': c.shifts++; if (e.clean) c.cleanShifts++; c.hours += e.hours ?? rules.load.shiftHours; break;
       case 'kudos': c.kudos++; break;
     }
-  }
+  });
+  // Доставка «без жалоб» — та, на которую нет учтённой жалобы. Снятая жалоба
+  // возвращает доставку в чистые сама, без правки второго поля.
+  c.cleanDeliveries = Math.max(0, c.deliveries - c.damageComplaints);
   // qualifyingShifts — весь накопленный путь, cleanShifts — только текущий журнал
   c.qualifyingShifts = c.cleanShifts + ctx.shiftsBefore;
   return c;
@@ -62,15 +88,14 @@ function countAll(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateConte
 
 /* ─────────────────────────── БАЛЛЫ ─────────────────────────── */
 
-function scorePoints(events: CourierEvent[], rules: RulesConfig) {
-  const buckets: Record<BucketId, number> = { ratings: 0, slots: 0, tare: 0, help: 0 };
+function scorePoints(events: CourierEvent[], forgiven: number, rules: RulesConfig) {
+  const buckets: Record<BucketId, number> = { ratings: 0, shifts: 0, tare: 0, help: 0 };
 
-  for (const e of events) {
-    if (isExcused(e)) continue;
+  events.forEach((e, i) => {
+    if (isExcused(e) || i === forgiven) return;
     const rule = pointRuleFor(e, rules);
-    if (!rule) continue;
-    buckets[rule.bucket] += rule.add;
-  }
+    if (rule) buckets[rule.bucket] += rule.add;
+  });
 
   // Строка баллов не может уйти в минус: отрицательная «оценка клиентов»
   // читается как долг перед компанией, а это не то, чем является плохая неделя.
@@ -98,109 +123,110 @@ function levelOf(qualifyingShifts: number, rules: RulesConfig): LevelState {
   return { current, next, done: qualifyingShifts, need, pct: clampPct(qualifyingShifts, need) };
 }
 
-function levelIndex(id: string, rules: RulesConfig): number {
-  return rules.levels.findIndex((l) => l.id === id);
-}
-
 /* ─────────────────────────── ЗНАКИ ─────────────────────────── */
 
 /**
- * Счётчик знака идёт подряд: сбрасывающее событие обнуляет его,
- * но не трогает ни баллы, ни прогресс уровня. Ничего не «сгорает»
- * навсегда — знак просто набирается заново.
+ * Знаки не обнуляются. Накопительный знак просто растёт. Знак с окном
+ * считает удачные события среди последних size: жалоба занимает в окне
+ * одно место и со временем выходит из него сама. Полученный знак остаётся.
  */
 function badgeState(rule: BadgeRule, events: CourierEvent[], before = 0): BadgeState {
-  let done = before;
   let earned = before >= rule.need;
-  let wasReset = false;
+  const base = { id: rule.id, name: rule.name, icon: rule.icon, how: rule.how, need: rule.need };
+
+  if (!rule.window) {
+    let done = before;
+    for (const e of events) {
+      if (isExcused(e)) continue;
+      if (matches(e, rule.counts.on, rule.counts.match)) done++;
+    }
+    return { ...base, done: Math.min(done, rule.need), earned: earned || done >= rule.need, misses: 0 };
+  }
+
+  const { size, misses } = rule.window;
+  // Накопленное до журнала считается удачным: неудачи старше окна не хранятся
+  const win: boolean[] = new Array<boolean>(Math.min(before, size)).fill(true);
+  let hits = win.length;
 
   for (const e of events) {
-    // Неучтённая жалоба и знак не сбрасывает: раз не по вине курьера — значит, не по вине
+    // Неучтённая жалоба и в окно не попадает: раз не по вине курьера — значит, не по вине
     if (isExcused(e)) continue;
-    const resets = rule.resets?.some((r) => matches(e, r.on, r.match));
-    if (resets) {
-      if (done > 0 || earned) wasReset = true;
-      done = 0;
-      earned = false;
-      continue;
-    }
-    if (matches(e, rule.counts.on, rule.counts.match)) {
-      done++;
-      if (done >= rule.need) earned = true;
-    }
+    const hit = matches(e, rule.counts.on, rule.counts.match);
+    if (!hit && !misses.some((m) => matches(e, m.on, m.match))) continue;
+    win.push(hit);
+    if (hit) hits++;
+    if (win.length > size && win.shift()) hits--;
+    if (hits >= rule.need) earned = true;
+  }
+
+  return { ...base, done: Math.min(hits, rule.need), earned, misses: win.length - hits };
+}
+
+/* ─────────────────────────── РАННЕЕ ОКНО ─────────────────────────── */
+
+/**
+ * Считается одно: вышел ли курьер на слоты, которые сам забронировал.
+ * Отказ вовремя в счёт не идёт вовсе, отказ позже срока — половина пропуска.
+ * Порог фиксированный: чужие результаты на него не влияют, и хорошим
+ * слотам не нужно, чтобы кто-то другой оказался хуже.
+ */
+function access(counters: Record<CounterId, number>, rules: RulesConfig, ctx: EvaluateContext): AccessState {
+  const r = rules.reliability;
+  const before = ctx.slotsBefore ?? { booked: 0, kept: 0 };
+  const booked = before.booked + counters.attendedSlots + counters.lateCancels + counters.missedSlots;
+  const kept = before.kept + counters.attendedSlots + counters.lateCancels * (1 - r.lateCancelWeight);
+  const pct = booked > 0 ? Math.round((kept / booked) * 100) : null;
+  // Целочисленное сравнение: дробные пороги на плавающей точке ошибаются на границе
+  const below = booked > 0 && kept * 100 < r.thresholdPct * booked;
+  const toRecover = below
+    ? Math.ceil((r.thresholdPct * booked - kept * 100) / (100 - r.thresholdPct))
+    : 0;
+  const base = { pct, booked, kept, thresholdPct: r.thresholdPct, toRecover };
+
+  if (counters.qualifyingShifts < rules.rookieShifts) {
+    return {
+      ...base, toRecover: 0, state: 'open', reason: 'newcomer',
+      title: 'Раннее окно открыто',
+      sub: `Первые ${rules.rookieShifts} смен ты бронируешь в раннем окне наравне с самыми надёжными.`,
+    };
+  }
+
+  if (!below) {
+    return {
+      ...base, state: 'open', reason: 'reliable',
+      title: 'Раннее окно открыто',
+      sub: 'Часть слотов следующей недели открыта тебе на сутки раньше — с четверга 12:00.',
+    };
   }
 
   return {
-    id: rule.id, name: rule.name, icon: rule.icon, how: rule.how,
-    done: Math.min(done, rule.need), need: rule.need, earned, wasReset,
+    ...base, state: 'paused', reason: 'below',
+    title: 'Раннее окно на паузе',
+    sub: `Надёжность ${pct}% при пороге ${r.thresholdPct}%. Слоты откроются тебе в пятницу 12:00, вместе со всеми. Заказы и оплата не меняются.`,
   };
 }
 
 /* ─────────────────────────── ЛИГА ─────────────────────────── */
 
-function league(weekPoints: number, rules: RulesConfig, me: string) {
-  const rows: LeagueRow[] = rules.league.cohort
-    .map((c) => ({ pos: 0, who: c.name, points: c.points, me: false, cut: false }))
-    .concat([{ pos: 0, who: me, points: weekPoints, me: true, cut: false }])
-    .sort((a, b) => b.points - a.points || (a.me ? 1 : -1));
+/**
+ * Лига считается только тому, кто сам её включил, и только после первых
+ * смен. Наружу выходит треть, а не место: точное место среди двух десятков
+ * человек за короткий срок — наполовину случайность.
+ */
+function league(weekPoints: number, isRookie: boolean, rules: RulesConfig, ctx: EvaluateContext): LeagueState | null {
+  if (!ctx.leagueOptIn || isRookie) return null;
 
-  rows.forEach((r, i) => {
-    r.pos = i + 1;
-    r.cut = r.pos === rules.league.promote;
-  });
+  const prior = (ctx.weeksBefore ?? []).slice(-(rules.league.windowWeeks - 1));
+  const score = Math.round((prior.reduce((s, x) => s + x, 0) + weekPoints) / (prior.length + 1));
+  // При равенстве курьер встаёт ниже соседа: округлять в свою пользу система не должна
+  const rank = rules.league.cohort.filter((p) => p >= score).length + 1;
 
-  const rank = rows.find((r) => r.me)!.pos;
-  return { name: rules.league.name, size: rows.length, rank, rows, promote: rules.league.promote };
-}
+  const size = rules.league.cohort.length + 1;
+  const top = Math.ceil(size / 3);
+  const mid = Math.ceil((size - top) / 2);
+  const third: Third = rank <= top ? 'top' : rank <= top + mid ? 'mid' : 'low';
 
-/* ─────────────────────────── ДОСТУП К СЛОТАМ ─────────────────────────── */
-
-function access(
-  weekPoints: number, counters: Record<CounterId, number>,
-  level: LevelState, rules: RulesConfig, ctx: EvaluateContext,
-): AccessState {
-  const a = rules.access;
-  const reasons: string[] = [];
-
-  if (levelIndex(level.current.id, rules) < levelIndex(a.fromLevel, rules)) {
-    const from = rules.levels[levelIndex(a.fromLevel, rules)];
-    return {
-      state: 'off',
-      title: 'Ранний выбор пока недоступен',
-      sub: `Открывается с уровня «${from.name}» — это ${from.shifts} смен.`,
-      reasons: [],
-    };
-  }
-
-  if (weekPoints < a.minWeekPoints) reasons.push(`баллов за неделю ${weekPoints} из ${a.minWeekPoints}`);
-  if (counters.missedSlots > a.maxMissedSlots) reasons.push(`пропущено слотов ${counters.missedSlots}, допустимо ${a.maxMissedSlots}`);
-
-  if (reasons.length === 0) {
-    return {
-      state: 'open',
-      title: 'Ранний выбор открыт',
-      sub: 'Ты выбираешь слоты с четверга 18:00. Остальные — с пятницы 12:00.',
-      reasons: [],
-    };
-  }
-
-  // Порог не пройден — но доступ снимается не сразу.
-  // Внезапное понижение читается как обман, поэтому сначала предупреждение.
-  if (ctx.weeksBelow < a.graceWeeks) {
-    return {
-      state: 'warn',
-      title: 'Ранний выбор пока сохранён',
-      sub: 'На этой неделе ты выбираешь с четверга 18:00, как обычно.',
-      reasons,
-    };
-  }
-
-  return {
-    state: 'off',
-    title: 'Ранний выбор приостановлен',
-    sub: 'Выбор слотов с пятницы 12:00, как у всех. Заказы и оплата не меняются.',
-    reasons,
-  };
+  return { name: rules.league.name, size, score, third, thirds: [top, mid, size - top - mid] };
 }
 
 /* ─────────────────────────── НАГРУЗКА ─────────────────────────── */
@@ -260,10 +286,13 @@ function praise(events: CourierEvent[], rules: RulesConfig): Praise[] {
 export type Core = Omit<Snapshot, 'feed' | 'nudges' | 'summary'>;
 
 function evaluateCore(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateContext): Core {
-  const counters = countAll(events, rules, ctx);
-  const { total, buckets } = scorePoints(events, rules);
+  const forgiven = forgivenRating(events, rules);
+  const counters = countAll(events, forgiven, rules, ctx);
+  const { total, buckets } = scorePoints(events, forgiven, rules);
   const level = levelOf(counters.qualifyingShifts, rules);
-  const isRookie = ctx.dayNumber <= rules.rookieDays;
+  // Новичок — по сменам, а не по дням: кто выходит раз в неделю, за две недели
+  // не успевает ничему научиться, и сравнивать его рано.
+  const isRookie = counters.qualifyingShifts < rules.rookieShifts;
 
   const badgeRules = isRookie ? rules.rookieBadges : rules.badges;
   const badges = badgeRules.map((r) => badgeState(r, events, ctx.badgesBefore?.[r.id] ?? 0));
@@ -271,7 +300,8 @@ function evaluateCore(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateC
   const goalDone = events.filter((e) => matches(e, rules.goal.counts.on, rules.goal.counts.match)).length;
 
   // Неучтённые оценки в среднее не входят — иначе «не по твоей вине» было бы словами
-  const stars = events.filter((e): e is Extract<CourierEvent, { type: 'rating' }> => e.type === 'rating' && !isExcused(e));
+  const stars = events.filter((e, i): e is Extract<CourierEvent, { type: 'rating' }> =>
+    e.type === 'rating' && !isExcused(e) && i !== forgiven);
   const rating = stars.length
     ? Math.round((stars.reduce((s, e) => s + e.stars, 0) / stars.length) * 100) / 100
     : null;
@@ -283,8 +313,9 @@ function evaluateCore(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateC
       text: f.text,
     }));
 
+  const weeks = ctx.weeksBefore ?? [];
+
   return {
-    dayNumber: ctx.dayNumber,
     isRookie,
     weekPoints: total,
     buckets,
@@ -298,8 +329,11 @@ function evaluateCore(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateC
       pct: clampPct(goalDone, rules.goal.target),
       reward: rules.goal.reward,
     },
-    league: league(total, rules, ctx.courierName),
-    access: access(total, counters, level, rules, ctx),
+    self: {
+      average: weeks.length > 0 ? Math.round(weeks.reduce((s, x) => s + x, 0) / weeks.length) : null,
+    },
+    league: league(total, isRookie, rules, ctx),
+    access: access(counters, rules, ctx),
     load: load(events, counters, rules, ctx),
     praise: praise(events, rules),
     fixes,
@@ -310,7 +344,7 @@ function evaluateCore(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateC
 /* ─────────────────────────── ЛЕНТА ─────────────────────────── */
 
 const BUCKET_ICON: Record<BucketId, string> = {
-  ratings: 'star', slots: 'clock', tare: 'bag', help: 'hand',
+  ratings: 'star', shifts: 'clock', tare: 'bag', help: 'hand',
 };
 
 /** Название знака без разметки переноса. */
@@ -331,6 +365,7 @@ const lowFirst = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
  */
 function buildFeed(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateContext): FeedEntry[] {
   const out: FeedEntry[] = [];
+  const forgiven = forgivenRating(events, rules);
   let prev = evaluateCore([], rules, ctx);
 
   for (let i = 0; i < events.length; i++) {
@@ -338,13 +373,15 @@ function buildFeed(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateCont
     const next = evaluateCore(events.slice(0, i + 1), rules, ctx);
 
     const rule = pointRuleFor(e, rules);
-    if (isExcused(e) && rule) {
-      // Событие на месте, но не в счёт — и видно, почему
-      const excuse = rules.excuses.find((x) => x.id === (e as { excused?: string }).excused);
+    if (rule && (isExcused(e) || i === forgiven)) {
+      // Событие на месте, но не в счёт — и видно, почему.
       // delta здесь — то, что стоило бы событие: лента показывает его зачёркнутым
+      const excuse = rules.excuses.find((x) => x.id === (e as { excused?: string }).excused);
       out.push({
         at: e.at, kind: 'excused', text: rule.label,
-        detail: `Не учтено — ${lowFirst(excuse?.label ?? 'не по твоей вине')}`,
+        detail: isExcused(e)
+          ? `Не учтено — ${lowFirst(excuse?.label ?? 'не по твоей вине')}`
+          : 'Не учтено — худшая оценка недели в счёт не идёт',
         delta: rule.add, count: 1, icon: 'shield',
       });
     } else if (e.type === 'kudos') {
@@ -354,8 +391,9 @@ function buildFeed(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateCont
       });
     } else if (rule) {
       out.push({
-        at: e.at, kind: 'points', text: rule.label, delta: rule.add,
-        count: 1, icon: BUCKET_ICON[rule.bucket],
+        at: e.at, kind: 'points', text: rule.label,
+        detail: e.type === 'training' ? e.topic : rule.note,
+        delta: rule.add, count: 1, icon: rule.icon ?? BUCKET_ICON[rule.bucket],
       });
       if (e.type === 'rating' && e.compliment) {
         const c = rules.compliments.find((x) => x.id === e.compliment);
@@ -368,17 +406,10 @@ function buildFeed(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateCont
 
     for (const badge of next.badges) {
       const was = prev.badges.find((b) => b.id === badge.id);
-      if (!was) continue;
-      if (!was.earned && badge.earned) {
+      if (was && !was.earned && badge.earned) {
         out.push({
           at: e.at, kind: 'badge', text: `Знак «${plainName(badge.name)}»`,
-          detail: 'Получен', delta: 0, count: 1, icon: badge.icon,
-        });
-      } else if (was.done > 0 && badge.done === 0) {
-        out.push({
-          at: e.at, kind: 'badge_reset', text: `Знак «${plainName(badge.name)}»`,
-          detail: `Счётчик пошёл заново, было ${was.done} из ${badge.need}`,
-          delta: 0, count: 1, icon: badge.icon,
+          detail: 'Получен — и остаётся с тобой', delta: 0, count: 1, icon: badge.icon,
         });
       }
     }
@@ -400,20 +431,8 @@ function buildFeed(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateCont
     if (prev.access.state !== next.access.state) {
       out.push({
         at: e.at, kind: 'access', text: next.access.title,
-        detail: next.access.sub, delta: 0, count: 1, icon: 'lock',
-      });
-    }
-
-    // Место в лиге меняется почти от каждой оценки — в ленту попадает только
-    // пересечение линии перехода, всё остальное было бы шумом.
-    const wasIn = prev.league.rank <= rules.league.promote;
-    const isIn = next.league.rank <= rules.league.promote;
-    if (wasIn !== isIn && !next.isRookie) {
-      out.push({
-        at: e.at, kind: 'rank',
-        text: isIn ? `Ты в шестёрке — ${next.league.rank}-е место` : `Вышел из шестёрки — ${next.league.rank}-е место`,
-        detail: `Первые ${rules.league.promote} переходят в следующую лигу`,
-        delta: 0, count: 1, icon: 'chart',
+        detail: next.access.sub, delta: 0, count: 1,
+        icon: next.access.state === 'open' ? 'lock' : 'locked',
       });
     }
 
@@ -421,7 +440,7 @@ function buildFeed(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateCont
     if (!prev.load.rest && next.load.rest) {
       out.push({
         at: e.at, kind: 'rest', text: `${next.load.daysInRow} дней подряд`,
-        detail: 'Пора выходной. Балл за него не снижается, слот можно освободить заранее.',
+        detail: 'Пора выходной. Отказ от завтрашнего слота сегодня бесплатен.',
         delta: 0, count: 1, icon: 'moon',
       });
     }
@@ -437,7 +456,8 @@ function collapse(entries: FeedEntry[]): FeedEntry[] {
   const out: FeedEntry[] = [];
   for (const e of entries) {
     const last = out[out.length - 1];
-    if (last && last.kind === 'points' && e.kind === 'points' && last.at === e.at && last.text === e.text) {
+    if (last && last.kind === 'points' && e.kind === 'points' && last.at === e.at
+      && last.text === e.text && last.detail === e.detail) {
       last.count += 1;
       last.delta += e.delta;
       continue;
@@ -449,8 +469,19 @@ function collapse(entries: FeedEntry[]): FeedEntry[] {
 
 /* ─────────────────────────── БЛИЖАЙШИЕ ПОРОГИ ─────────────────────────── */
 
-function buildNudges(core: Core, rules: RulesConfig): Nudge[] {
+function buildNudges(core: Core): Nudge[] {
   const out: Nudge[] = [];
+
+  // Пауза раннего окна — первая: у неё есть понятный путь назад
+  if (core.access.state === 'paused' && core.access.pct !== null) {
+    const n = core.access.toRecover;
+    out.push({
+      text: 'Раннее окно бронирования',
+      detail: `Надёжность ${core.access.pct}% из ${core.access.thresholdPct}% — ещё ${n} ${n === 1 ? 'выход' : n < 5 ? 'выхода' : 'выходов'} без пропуска`,
+      icon: 'lock',
+      pct: Math.min(99, Math.round((core.access.pct / core.access.thresholdPct) * 100)),
+    });
+  }
 
   if (core.goal.done < core.goal.target) {
     const left = core.goal.target - core.goal.done;
@@ -483,15 +514,6 @@ function buildNudges(core: Core, rules: RulesConfig): Nudge[] {
     });
   }
 
-  if (core.access.state !== 'open' && core.access.reasons.length > 0) {
-    out.push({
-      text: 'Ранний выбор слотов',
-      detail: core.access.reasons.join(' · '),
-      icon: 'lock',
-      pct: Math.min(100, Math.round((core.weekPoints / rules.access.minWeekPoints) * 100)),
-    });
-  }
-
   return out.slice(0, 3);
 }
 
@@ -502,6 +524,6 @@ function buildNudges(core: Core, rules: RulesConfig): Nudge[] {
 export function evaluate(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateContext): Snapshot {
   const core = evaluateCore(events, rules, ctx);
   const feed = buildFeed(events, rules, ctx);
-  const nudges = buildNudges(core, rules);
+  const nudges = buildNudges(core);
   return { ...core, feed, nudges, summary: summarize(core, feed, nudges, rules) };
 }

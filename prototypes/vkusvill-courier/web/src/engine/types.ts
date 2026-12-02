@@ -12,11 +12,14 @@
 
 /**
  * Причина «не по моей вине». Событие с такой пометкой остаётся в журнале —
- * его видно, — но не считается: ни в балл, ни в счётчики, ни в сброс знаков.
- * Кто ставит пометку, решает таблица excuses в правилах: часть причин
- * подтверждает сама система, остальные проверяет управляющий точкой.
+ * его видно, — но не считается: ни в балл, ни в счётчики, ни в окно знаков,
+ * ни в надёжность слотов. Кто ставит пометку, решает таблица excuses
+ * в правилах: часть причин подтверждает сама система, остальные проверяет
+ * управляющий точкой.
  */
-export type ExcuseId = 'store_delay' | 'weather' | 'app_failure' | 'incident' | 'customer' | 'health' | 'other';
+export type ExcuseId =
+  | 'store_delay' | 'weather' | 'app_failure' | 'incident' | 'company'
+  | 'customer' | 'health' | 'other';
 
 /** За что клиент похвалил. «Быстро» здесь нет намеренно: скорость не поощряется нигде. */
 export type ComplimentId = 'polite' | 'careful' | 'helpful' | 'tare';
@@ -28,18 +31,25 @@ export type CourierEvent =
   | { type: 'rating'; at: string; stars: 1 | 2 | 3 | 4 | 5; compliment?: ComplimentId; excused?: ExcuseId }
   | { type: 'tare_returned'; at: string; all: boolean }
   | { type: 'slot_attended'; at: string }
-  | { type: 'slot_missed'; at: string; warnedAhead: boolean; excused?: ExcuseId }
+  /**
+   * Слот забронирован, но курьер не вышел.
+   * warnedAhead без late — отказ вовремя: бесплатно, как будто брони не было.
+   * warnedAhead и late — отказ позже срока: половина пропуска.
+   * без warnedAhead — неявка.
+   */
+  | { type: 'slot_missed'; at: string; warnedAhead: boolean; late?: boolean; excused?: ExcuseId }
   | { type: 'complaint'; at: string; kind: 'damage' | 'late' | 'other'; excused?: ExcuseId }
   | { type: 'incident'; at: string }
   | { type: 'mentored'; at: string }
   | { type: 'helped'; at: string }
   /** «Спасибо» от коллеги или сотрудника точки — с именем и словами. */
-  | { type: 'kudos'; at: string; from: string; text: string };
+  | { type: 'kudos'; at: string; from: string; text: string }
+  /** Сдан тест по правилам движения — допуск к заказам. */
+  | { type: 'pdd_test'; at: string }
+  /** Пройден короткий урок. */
+  | { type: 'training'; at: string; topic: string };
 
 export type EventType = CourierEvent['type'];
-
-/** События, у которых бывает пометка «не по моей вине». */
-export type Contestable = Extract<CourierEvent, { excused?: ExcuseId }>;
 
 /** Частичное совпадение по полям события. Пусто — совпадает всё. */
 export type Match = Record<string, string | number | boolean>;
@@ -47,7 +57,7 @@ export type Match = Record<string, string | number | boolean>;
 /* ─────────────────────────── ПРАВИЛА ─────────────────────────── */
 
 /** Строки, из которых складывается недельный балл. */
-export type BucketId = 'ratings' | 'slots' | 'tare' | 'help';
+export type BucketId = 'ratings' | 'shifts' | 'tare' | 'help';
 
 export interface PointRule {
   on: EventType;
@@ -56,6 +66,10 @@ export interface PointRule {
   add: number;
   bucket: BucketId;
   label: string;
+  /** Пояснение в ленте: почему событие ничего не стоит или куда оно идёт. */
+  note?: string;
+  /** Иконка в ленте, если она не та же, что у строки баллов. */
+  icon?: string;
 }
 
 export interface LevelRule {
@@ -65,6 +79,12 @@ export interface LevelRule {
   shifts: number;
 }
 
+/**
+ * Знак. Обнуляющихся знаков в системе нет.
+ * Без окна счёт накопительный: событие прибавляет шаг навсегда.
+ * С окном считаются удачные события среди последних size: одна жалоба
+ * не стирает прогресс, а со временем сама выходит из окна.
+ */
 export interface BadgeRule {
   id: string;
   name: string;
@@ -72,8 +92,11 @@ export interface BadgeRule {
   how: string;
   need: number;
   counts: { on: EventType; match?: Match };
-  /** Событие, которое обнуляет счётчик знака. Прогресс уровня не трогает. */
-  resets?: { on: EventType; match?: Match }[];
+  window?: {
+    size: number;
+    /** События, которые занимают место в окне, но шага не дают. */
+    misses: { on: EventType; match?: Match }[];
+  };
 }
 
 export interface GoalRule {
@@ -87,6 +110,7 @@ export interface GoalRule {
 /** Счётчики, на которые опираются подсказки «что подтянуть». */
 export type CounterId =
   | 'missedSlots'
+  | 'lateCancels'
   | 'attendedSlots'
   | 'damageComplaints'
   | 'incidents'
@@ -109,26 +133,39 @@ export interface FixRule {
 }
 
 /**
- * Ранний выбор слотов — единственное, чем управляет результат недели.
- * Поток заказов и ставка не зависят от уровня ни при каких условиях:
- * как только статус начинает влиять на доход, это перестаёт быть игрой
- * и становится системой оплаты труда со всеми последствиями.
+ * Раннее окно бронирования слотов.
+ *
+ * Считается одно: вышел ли курьер на слот, который сам забронировал.
+ * Баллы недели, оценки клиентов, жалобы и тара сюда не входят — иначе
+ * человека наказывают дважды: и за качество, и расписанием. Порог один
+ * для всех и не зависит от того, как работают другие.
  */
-export interface AccessRule {
-  minWeekPoints: number;
-  maxMissedSlots: number;
-  /** Раньше этого уровня ранний доступ не открывается вообще. */
-  fromLevel: string;
-  /** Сколько недель подряд можно не дотягивать до приостановки. */
-  graceWeeks: number;
+export interface ReliabilityRule {
+  /** За сколько недель считается доля. Старые пропуски выходят из окна сами. */
+  windowWeeks: number;
+  /** Порог в процентах отработанных слотов от забронированных. */
+  thresholdPct: number;
+  /** За сколько часов до слота отказ бесплатен и в счёт не идёт. */
+  freeCancelHours: number;
+  /** Какую долю неявки составляет отказ позже срока. */
+  lateCancelWeight: number;
+  /** Какая доля слотов открывается раньше; остальные — всем одновременно. */
+  earlySharePct: number;
+  /** На сколько часов раньше открывается раннее окно. */
+  headStartHours: number;
 }
 
+/**
+ * Лига — эксперимент по желанию. Сравнение с другими в исследованиях
+ * помогало сильным и вредило отстающим, поэтому по умолчанию её нет,
+ * а включённая лига показывает только треть: без мест и без имён.
+ */
 export interface LeagueRule {
   name: string;
-  /** Соседи по лиге: тот же район, тот же транспорт, сопоставимый стаж. */
-  cohort: { name: string; points: number }[];
-  /** Сколько человек уходит вверх. Вниз не уходит никто. */
-  promote: number;
+  /** За сколько недель усредняется балл: одна плохая неделя не решает. */
+  windowWeeks: number;
+  /** Средний недельный балл соседей за окно: тот же район, транспорт, стаж. */
+  cohort: number[];
 }
 
 export interface ExcuseRule {
@@ -138,6 +175,8 @@ export interface ExcuseRule {
   auto: boolean;
   /** Чем подтверждается. Показывается курьеру, чтобы решение не было «чёрным ящиком». */
   proof: string;
+  /** К чему причина применима: к слотам, к заказам или, если не задано, ко всему. */
+  scope?: 'slot' | 'order';
 }
 
 /**
@@ -163,19 +202,29 @@ export interface RulesConfig {
   version: string;
   /** С какого числа действует текущая версия. */
   since: string;
+  /** Когда о ней объявили. Изменения сообщаются заранее, а не задним числом. */
+  announced: string;
+  /** За сколько дней до вступления в силу сообщается об изменении. */
+  noticeDays: number;
   /** Что менялось — новое сверху. Обязательная часть правил, а не примечание к релизу. */
   changes: RuleChange[];
-  /** Сколько дней новичок не сравнивается ни с кем. */
-  rookieDays: number;
+  /** Сколько первых зачётных смен новичка ни с кем не сравнивают. */
+  rookieShifts: number;
   points: PointRule[];
+  ratings: {
+    /** Худшая оценка недели ниже этого значения в счёт не идёт. 0 — правило выключено. */
+    dropWorstBelow: number;
+  };
   levels: LevelRule[];
   badges: BadgeRule[];
   rookieBadges: BadgeRule[];
   goal: GoalRule;
   fixes: FixRule[];
-  access: AccessRule;
+  reliability: ReliabilityRule;
   league: LeagueRule;
   excuses: ExcuseRule[];
+  /** Сроки ответа на обращение «не по моей вине», в рабочих и календарных днях. */
+  appeals: { targetDays: number; maxDays: number };
   compliments: { id: ComplimentId; label: string }[];
   load: LoadRule;
 }
@@ -189,9 +238,10 @@ export interface BadgeState {
   how: string;
   done: number;
   need: number;
+  /** Полученный знак остаётся навсегда. */
   earned: boolean;
-  /** Знак был получен и обнулился — это видно и объясняется. */
-  wasReset: boolean;
+  /** Сколько событий с замечанием сейчас в окне. У накопительных знаков — 0. */
+  misses: number;
 }
 
 export interface LevelState {
@@ -202,19 +252,31 @@ export interface LevelState {
   pct: number;
 }
 
-export interface LeagueRow {
-  pos: number;
-  who: string;
-  points: number;
-  me: boolean;
-  cut: boolean;
-}
-
 export interface AccessState {
-  state: 'open' | 'warn' | 'off';
+  state: 'open' | 'paused';
+  reason: 'newcomer' | 'reliable' | 'below';
   title: string;
   sub: string;
-  reasons: string[];
+  /** Доля отработанных слотов от забронированных за окно, в процентах. null — броней не было. */
+  pct: number | null;
+  booked: number;
+  /** Отработанные слоты; поздний отказ даёт дробную часть. */
+  kept: number;
+  thresholdPct: number;
+  /** Сколько выходов без пропуска нужно, чтобы вернуться к порогу. */
+  toRecover: number;
+}
+
+export type Third = 'top' | 'mid' | 'low';
+
+export interface LeagueState {
+  name: string;
+  size: number;
+  /** Средний недельный балл курьера за окно лиги. */
+  score: number;
+  third: Third;
+  /** Сколько человек в каждой трети, сверху вниз. */
+  thirds: [number, number, number];
 }
 
 export interface LoadState {
@@ -237,21 +299,19 @@ export interface Praise {
 /**
  * Лента: что произошло и во что это превратилось.
  *
- * Вехи (знак, уровень, доступ к слотам) вычисляются сравнением состояния
+ * Вехи (знак, уровень, раннее окно) вычисляются сравнением состояния
  * до и после каждого события, а не выписываются руками. Поэтому лента не
  * может разойтись с тем, что показано на экранах: и то и другое считает
- * один движок.
+ * один движок. Лиги в ленте нет: она по желанию и о себе не напоминает.
  */
 export type FeedKind =
   | 'points'        // обычное начисление, повторы сворачиваются
-  | 'excused'       // событие есть, но не учтено: не по вине курьера
+  | 'excused'       // событие есть, но не учтено
   | 'kudos'         // спасибо от коллеги или комплимент клиента
   | 'badge'         // знак получен
-  | 'badge_reset'   // счётчик знака пошёл заново
   | 'level'         // поднялся уровень
   | 'goal'          // закрыта цель недели
-  | 'access'        // изменился доступ к слотам
-  | 'rank'          // пересёк линию перехода в лиге
+  | 'access'        // изменилось раннее окно бронирования
   | 'rest';         // слишком много дней подряд — пора выходной
 
 export interface FeedEntry {
@@ -274,7 +334,6 @@ export interface Nudge {
 }
 
 export interface Snapshot {
-  dayNumber: number;
   isRookie: boolean;
   weekPoints: number;
   buckets: Record<BucketId, number>;
@@ -282,7 +341,10 @@ export interface Snapshot {
   level: LevelState;
   badges: BadgeState[];
   goal: { title: string; done: number; target: number; pct: number; reward: string };
-  league: { name: string; size: number; rank: number; rows: LeagueRow[]; promote: number };
+  /** Собственное среднее за прошлые недели. Сравнение только с собой. */
+  self: { average: number | null };
+  /** null — курьер в лиге не участвует или ещё новичок. */
+  league: LeagueState | null;
   access: AccessState;
   load: LoadState;
   praise: Praise[];
@@ -296,20 +358,20 @@ export interface Snapshot {
 }
 
 export interface EvaluateContext {
-  /** Номер дня работы курьера. Передаётся явно, чтобы расчёт был воспроизводим. */
-  dayNumber: number;
   /** Зачётные смены, накопленные до начала журнала. */
   shiftsBefore: number;
   /**
    * Прогресс знаков, накопленный до начала журнала: id знака → счётчик.
    * Журнал здесь охватывает неделю, а знаки набираются месяцами.
-   * Сбрасывающее событие обнуляет и накопленное раньше — это честно:
-   * иначе «100 заказов подряд» перестало бы означать подряд.
+   * Для знаков с окном это число удачных событий, уже стоящих в окне.
    */
   badgesBefore?: Record<string, number>;
-  /** Сколько недель подряд курьер уже не дотягивает до порога. */
-  weeksBelow: number;
+  /** Слоты за прошлые недели окна надёжности: забронировано и отработано. */
+  slotsBefore?: { booked: number; kept: number };
+  /** Баллы прошлых недель, от старых к новым. Нужны для своего среднего и для лиги. */
+  weeksBefore?: number[];
   /** Рабочих дней подряд к началу журнала: журнал недельный, а усталость — нет. */
   workedInRowBefore?: number;
-  courierName: string;
+  /** Курьер сам включил лигу. Без этого движок её не считает. */
+  leagueOptIn?: boolean;
 }

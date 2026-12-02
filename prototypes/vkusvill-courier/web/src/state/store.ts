@@ -2,7 +2,7 @@ import { nextDay } from '../engine/days';
 import { evaluate, isExcused } from '../engine/engine';
 import { RULES } from '../engine/rules';
 import type { CourierEvent, ExcuseId, Snapshot } from '../engine/types';
-import { disputable, shiftAppeals, type Appeal } from './appeals';
+import { disputable, excusesFor, shiftAppeals, type Appeal } from './appeals';
 import { PROFILE, scenarioById, type Scenario } from './scenarios';
 
 export type SheetId = 'appeal' | 'rules';
@@ -24,6 +24,8 @@ export interface AppState {
   checklist: number[];
   /** Курьер отметил «я в порядке» после инцидента. */
   incidentAck: boolean;
+  /** Курьер сам включил лигу. По умолчанию её нет. */
+  leagueOptIn: boolean;
   /** Открытая шторка. Не сохраняется: после перезагрузки шторок нет. */
   sheet: SheetId | null;
   /** Спорное событие, у которого раскрыт список причин. Тоже не сохраняется. */
@@ -32,9 +34,11 @@ export interface AppState {
 
 type Listener = (state: AppState) => void;
 
-const KEY = 'vv-courier-prototype-v1';
+// v2: правила 1.2 поменяли состав событий и смысл знаков — старый сохранённый
+// журнал под них не подходит, проще начать со сценария заново.
+const KEY = 'vv-courier-prototype-v2';
 
-/** Что новичок уже освоил к четвёртому дню сценария. */
+/** Что новичок уже освоил к четвёртой смене сценария. */
 const CHECKLIST_START = [0, 1, 2, 3];
 
 /** Сколько записей ленты было на момент последнего просмотра. */
@@ -49,13 +53,14 @@ interface Draft {
   mySlots: string[];
   checklist: number[];
   incidentAck: boolean;
+  leagueOptIn: boolean;
   sheet: SheetId | null;
   picked: number | null;
 }
 
 function build(d: Draft): AppState {
   const scenario: Scenario = scenarioById(d.scenarioId);
-  const snapshot = evaluate(d.events, RULES, scenario.ctx);
+  const snapshot = evaluate(d.events, RULES, { ...scenario.ctx, leagueOptIn: d.leagueOptIn });
   return {
     scenarioId: d.scenarioId,
     events: d.events,
@@ -69,6 +74,7 @@ function build(d: Draft): AppState {
     mySlots: d.mySlots,
     checklist: d.checklist,
     incidentAck: d.incidentAck,
+    leagueOptIn: d.leagueOptIn,
     sheet: d.sheet,
     picked: d.picked,
   };
@@ -80,21 +86,19 @@ function draft(): Draft {
     scenarioId: state.scenarioId, events: state.events, screen: state.screen,
     seen: seenFeed, appeals: state.appeals, mySlots: state.mySlots,
     checklist: state.checklist, incidentAck: state.incidentAck,
-    sheet: state.sheet, picked: state.picked,
+    leagueOptIn: state.leagueOptIn, sheet: state.sheet, picked: state.picked,
   };
 }
 
-/** Заявки старого формата — просто индексы — превращаются в заявки «другое». */
 function readAppeals(raw: unknown, size: number): Appeal[] {
   if (!Array.isArray(raw)) return [];
   const out: Appeal[] = [];
   for (const item of raw) {
-    const a: Appeal | null = typeof item === 'number'
-      ? { index: item, reason: 'other' }
-      : item && typeof item === 'object' && typeof (item as Appeal).index === 'number'
-        ? { index: (item as Appeal).index, reason: (item as Appeal).reason ?? 'other' }
-        : null;
-    if (a && Number.isInteger(a.index) && a.index >= 0 && a.index < size) out.push(a);
+    if (!item || typeof item !== 'object') continue;
+    const a = item as Appeal;
+    if (Number.isInteger(a.index) && a.index >= 0 && a.index < size) {
+      out.push({ index: a.index, reason: a.reason ?? 'other' });
+    }
   }
   return out;
 }
@@ -106,7 +110,7 @@ function restore(): AppState {
       const saved = JSON.parse(raw) as {
         scenarioId?: string; events?: CourierEvent[]; screen?: string;
         seenFeed?: number; appeals?: unknown; mySlots?: string[]; checklist?: number[];
-        incidentAck?: boolean;
+        incidentAck?: boolean; leagueOptIn?: boolean;
       };
       if (saved.scenarioId && Array.isArray(saved.events)) {
         seenFeed = saved.seenFeed ?? 0;
@@ -116,6 +120,7 @@ function restore(): AppState {
           mySlots: Array.isArray(saved.mySlots) ? saved.mySlots : [],
           checklist: Array.isArray(saved.checklist) ? saved.checklist : CHECKLIST_START,
           incidentAck: saved.incidentAck === true,
+          leagueOptIn: saved.leagueOptIn === true,
           sheet: null, picked: null,
         });
       }
@@ -128,7 +133,7 @@ function restore(): AppState {
   return build({
     scenarioId: s.id, events: s.events, screen: 'shift',
     seen: 0, appeals: [], mySlots: [], checklist: CHECKLIST_START,
-    incidentAck: false, sheet: null, picked: null,
+    incidentAck: false, leagueOptIn: false, sheet: null, picked: null,
   });
 }
 
@@ -140,7 +145,7 @@ function persist(): void {
     localStorage.setItem(KEY, JSON.stringify({
       scenarioId: state.scenarioId, events: state.events, screen: state.screen,
       seenFeed, appeals: state.appeals, mySlots: state.mySlots, checklist: state.checklist,
-      incidentAck: state.incidentAck,
+      incidentAck: state.incidentAck, leagueOptIn: state.leagueOptIn,
     }));
   } catch {
     // Сохранение — удобство, а не требование. Молча живём дальше.
@@ -167,13 +172,13 @@ function fresh(s: Scenario): Draft {
   return {
     ...draft(), scenarioId: s.id, events: s.events, seen: 0,
     appeals: [], mySlots: [], checklist: CHECKLIST_START,
-    incidentAck: false, sheet: null, picked: null,
+    incidentAck: false, leagueOptIn: false, sheet: null, picked: null,
   };
 }
 
 export function setScenario(id: string): void {
   // Смена сценария — это другой курьер: ни счётчик непрочитанного,
-  // ни заявки, ни взятые слоты к нему не относятся.
+  // ни заявки, ни взятые слоты, ни его решение о лиге к нему не относятся.
   seenFeed = 0;
   commit(build(fresh(scenarioById(id))));
 }
@@ -222,7 +227,7 @@ export function resetScenario(): void {
   commit(build(fresh(scenarioById(state.scenarioId))));
 }
 
-/* ─────────────────────────── СЛОТЫ И ЧЕК-ЛИСТ ─────────────────────────── */
+/* ─────────────────────────── СЛОТЫ, ЧЕК-ЛИСТ, ЛИГА ─────────────────────────── */
 
 /** Взять или отпустить слот на день следующей недели. */
 export function toggleSlot(day: string): void {
@@ -240,12 +245,20 @@ export function toggleCheck(index: number): void {
   commit(build({ ...draft(), checklist }));
 }
 
+/**
+ * Включить или выключить лигу. Участие добровольное и обратимое в любой
+ * момент: игра, в которую записали без согласия, читается как надзор.
+ */
+export function toggleLeague(): void {
+  commit(build({ ...draft(), leagueOptIn: !state.leagueOptIn }));
+}
+
 /* ─────────────────────────── НАГРУЗКА И ИНЦИДЕНТ ─────────────────────────── */
 
 /**
  * Взять выходной: завтрашний слот освобождается заранее. Это обычное
- * событие журнала — «слот освобождён заранее», 0 баллов, — и серия дней
- * подряд на нём обрывается.
+ * событие журнала — «слот освобождён заранее»: бесплатно, в надёжность
+ * не идёт, — и серия дней подряд на нём обрывается.
  */
 export function takeRest(): void {
   pushEvent({ type: 'slot_missed', at: today(), warnedAhead: true });
@@ -287,7 +300,8 @@ function excuse(events: CourierEvent[], index: number, reason: ExcuseId): Courie
 export function contest(index: number, reason: ExcuseId): void {
   const target = disputable(state.events).find((d) => d.index === index);
   if (!target || target.excused !== undefined) return;
-  const rule = RULES.excuses.find((x) => x.id === reason);
+  // Причина должна относиться к делу: «клиент не открыл» неявку на слот не объясняет
+  const rule = excusesFor(target.scope).find((x) => x.id === reason);
   if (!rule) return;
 
   if (rule.auto) {
@@ -304,7 +318,7 @@ export function contest(index: number, reason: ExcuseId): void {
 
 /**
  * Решение по заявке: событие получает пометку «не по моей вине» и остаётся
- * в журнале. Пересчёт всего остального — балла, знаков, лиги, доступа —
+ * в журнале. Пересчёт всего остального — балла, знаков, надёжности слотов —
  * происходит сам, потому что движок считает из журнала. В этом и смысл.
  */
 export function resolveAppeal(index: number): void {

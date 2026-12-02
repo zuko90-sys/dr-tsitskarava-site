@@ -18,19 +18,27 @@ export const TABS: { id: ScreenId; label: string; icon: string }[] = [
   { id: 'slots', label: 'Слоты', icon: 'calendar' },
 ];
 
-// Чт занят другим курьером — единственный неинтерактивный слот
+// Три слота из пяти — в раннем окне, два открываются всем одновременно.
+// Чт уже занят другим курьером.
 const WEEK_SLOTS = [
-  { d1: 'Пн', d2: '5 окт', time: '09:00 — 15:00' },
-  { d1: 'Вт', d2: '6 окт', time: '14:00 — 20:00' },
-  { d1: 'Ср', d2: '7 окт', time: '09:00 — 15:00' },
-  { d1: 'Чт', d2: '8 окт', time: '14:00 — 20:00', other: true },
-  { d1: 'Пт', d2: '9 окт', time: '09:00 — 15:00' },
+  { d1: 'Пн', d2: '7 дек', time: '09:00 — 15:00', early: true },
+  { d1: 'Вт', d2: '8 дек', time: '14:00 — 20:00', early: false },
+  { d1: 'Ср', d2: '9 дек', time: '09:00 — 15:00', early: true },
+  { d1: 'Чт', d2: '10 дек', time: '14:00 — 20:00', early: true, other: true },
+  { d1: 'Пт', d2: '11 дек', time: '09:00 — 15:00', early: false },
 ];
 
-function weekSlots(mySlots: string[]) {
+/**
+ * На экране — четверг, вечер: раннее окно уже открыто, общее откроется
+ * в пятницу в 12:00. Поэтому слоты общей очереди пока ни у кого не берутся,
+ * а слоты раннего окна берутся только у тех, у кого оно есть.
+ */
+function weekSlots(mySlots: string[], earlyOpen: boolean) {
   return WEEK_SLOTS.map((r) => ({
-    d1: r.d1, d2: r.d2, time: r.time,
-    state: (r.other ? 'other' : mySlots.includes(r.d1) ? 'mine' : 'free') as C.SlotState,
+    d1: r.d1, d2: r.d2, time: r.time, early: r.early,
+    state: (r.other ? 'other'
+      : mySlots.includes(r.d1) ? 'mine'
+        : r.early && earlyOpen ? 'free' : 'later') as C.SlotState,
   }));
 }
 
@@ -54,7 +62,9 @@ export function headOf(state: AppState, screen: ScreenId): [string, string] {
   switch (screen) {
     case 'feed': return ['Лента', s.feed.length === 0 ? 'Пока пусто' : `${s.feed.length} ${plural(s.feed.length, 'запись', 'записи', 'записей')} за неделю`];
     case 'progress': return ['Твой прогресс', `${s.level.current.name} · ${s.level.done} из ${s.level.need} смен`];
-    case 'league': return ['Лига', s.isRookie ? `Откроется на ${RULES.rookieDays + 1}-й день` : `Юго-Запад · ${s.league.size} курьера`];
+    case 'league': return ['Лига', s.isRookie
+      ? `Доступна после ${RULES.rookieShifts} смен`
+      : s.league ? `Юго-Запад · счёт за ${RULES.league.windowWeeks} недели` : 'По желанию · сейчас выключена'];
     case 'team': return ['Команда точки', 'Профсоюзная, 43 · 19 курьеров'];
     case 'slots': return ['Слоты', s.access.title];
     default: return [`Привет, ${profile.name}`, profile.sub];
@@ -82,7 +92,7 @@ function shift(s: Snapshot, rookie: boolean, state: AppState): string {
     text: 'Смена идёт',
     meta: rookie ? 'до 15:00' : 'до 18:00',
     note: rookie
-      ? `${s.counters.deliveries} заказов за первые дни. Первая неделя короткая — спрашивай что угодно. ${weather}`
+      ? `${s.counters.deliveries} заказов за первые смены. Спрашивай что угодно. ${weather}`
       : `${s.counters.deliveries} доставок за неделю. ${weather}`,
   }));
 
@@ -97,40 +107,43 @@ function shift(s: Snapshot, rookie: boolean, state: AppState): string {
       note: 'Пишет и берёт трубку в любое время смены. За тебя ему идёт знак «Наставник».',
     }));
     parts.push(C.checklist({
-      label: 'Первые две недели', title: 'Освоиться без спешки',
-      right: 'до 14 октября',
+      label: `Первые ${RULES.rookieShifts} смен`, title: 'Освоиться без спешки',
+      right: `смена ${s.level.done} из ${RULES.rookieShifts}`,
       items: ROOKIE_CHECKLIST.map((text, i) => ({ text, done: state.checklist.includes(i) })),
     }));
     parts.push(C.note(
-      `Лиги и рейтинги включатся на ${RULES.rookieDays + 1}-й день. Первые две недели тебя ни с кем не сравнивают.`,
+      `Первые ${RULES.rookieShifts} смен тебя ни с кем не сравнивают, а слоты ты бронируешь в раннем окне — наравне с самыми надёжными. Считаются смены, а не дни: если выходишь раз в неделю, времени хватит.`,
       'shield',
     ));
     return parts.join('');
   }
 
+  const a = s.access;
   parts.push(C.ring({
     label: 'Неделя', tone: warn ? 'warn' : undefined,
     value: s.weekPoints, unit: 'баллов<br>качества',
-    // Шкала кольца: 250 баллов — ровная неделя с запасом.
-    pct: Math.min(100, Math.round((s.weekPoints / 250) * 100)),
+    // Шкала кольца: 190 баллов — ровная неделя с запасом.
+    pct: Math.min(100, Math.round((s.weekPoints / 190) * 100)),
     stats: [
       { k: 'Оценки клиентов', v: s.rating === null ? '—' : s.rating.toFixed(2).replace('.', ','), mood: s.rating !== null && s.rating >= 4.9 ? 'good' : s.rating !== null && s.rating < 4.8 ? 'warn' : undefined },
-      { k: 'Вышел на слот', v: `${s.counters.attendedSlots} / ${s.counters.attendedSlots + s.counters.missedSlots}`, mood: s.counters.missedSlots > 0 ? 'warn' : undefined },
+      { k: 'Надёжность слотов', v: a.pct === null ? '—' : `${a.pct}%`, mood: a.state === 'paused' ? 'warn' : a.pct !== null ? 'good' : undefined },
       { k: 'Смены без замечаний', v: `${s.counters.cleanShifts} / ${s.counters.shifts}`, mood: s.counters.cleanShifts < s.counters.shifts ? 'warn' : undefined },
       { k: 'Доставки без жалоб', v: `${s.counters.cleanDeliveries} / ${s.counters.deliveries}`, mood: s.counters.damageComplaints > 0 ? 'warn' : 'good' },
       { k: 'Часов за неделю', v: `${s.load.hours} / ${s.load.maxHours}`, mood: s.load.hours > s.load.maxHours ? 'warn' : undefined },
     ],
+    note: s.self.average === null ? undefined
+      : `Твоё среднее за прошлые недели — ${s.self.average}. Балл — личный ориентир: от него не зависят ни слоты, ни заказы, ни оплата.`,
   }));
 
   if (warn) {
     const rows = disputable(state.events);
-    const filed = state.appeals.flatMap((a) => {
-      const d = rows.find((r) => r.index === a.index);
-      return d ? [{ label: d.label, at: d.at, reason: excuseRule(a.reason)?.label ?? a.reason }] : [];
+    const filed = state.appeals.flatMap((ap) => {
+      const d = rows.find((r) => r.index === ap.index);
+      return d ? [{ label: d.label, at: d.at, reason: excuseRule(ap.reason)?.label ?? ap.reason }] : [];
     });
     parts.push(C.fixes(
       s.fixes,
-      'Уровень и ранний доступ к слотам на этой неделе сохраняются. Пересмотр — в понедельник, не сегодня.',
+      'Плохая неделя не тянется дальше: уровень и знаки остаются, балл в понедельник начинается заново.',
       'Не по моей вине',
       filed,
     ));
@@ -143,22 +156,7 @@ function shift(s: Snapshot, rookie: boolean, state: AppState): string {
     }));
   }
 
-  parts.push(C.myRank({
-    label: 'Твоя лига', tone: warn ? 'warn' : undefined,
-    pos: s.league.rank, who: `Ты · ${s.league.name}`, pts: s.weekPoints,
-    note: warn
-      ? 'Место в лиге не влияет ни на количество заказов, ни на оплату.'
-      : rankNote(s),
-  }));
-
   return parts.join('');
-}
-
-function rankNote(s: Snapshot): string {
-  const above = s.league.rows.find((r) => r.pos === s.league.rank - 1);
-  if (!above) return 'Первое место в лиге. Выше некуда.';
-  const gap = above.points - s.weekPoints;
-  return `До ${s.league.rank - 1}-го места — ${gap} ${plural(gap, 'балл', 'балла', 'баллов')}. Это ${Math.max(1, Math.ceil(gap / 12))} ${plural(Math.max(1, Math.ceil(gap / 12)), 'смена', 'смены', 'смен')} без замечаний.`;
 }
 
 /* ─────────────────────────── ПРОГРЕСС ─────────────────────────── */
@@ -170,157 +168,164 @@ function progress(s: Snapshot, rookie: boolean): string {
     state: (i < levelIdx ? 'done' : i === levelIdx ? 'now' : '') as '' | 'done' | 'now',
   }));
 
-  const reset = s.badges.filter((b) => b.wasReset);
   const parts: string[] = [
     C.goal({
       tone: 'green', label: 'Сейчас', title: s.level.current.name, big: true,
       pct: s.level.pct, left: `${s.level.done} из ${s.level.need} зачётных смен`,
       right: s.level.next ? `дальше «${s.level.next.name}»` : 'последний уровень',
     }),
+    C.levels(path,
+      'Зачётная — смена, отработанная полностью и без замечаний. Пропуск, жалоба и инцидент путь не откатывают — просто не добавляют шаг.'),
+    C.badges(rookie ? 'Первые шаги' : 'Знаки', s.badges),
   ];
 
-  if (reset.length > 0) {
+  // Замечания в счёте знаков показываются открыто — вместе с тем, что они временные
+  const spoiled = s.badges.filter((b) => b.misses > 0 && !b.earned);
+  if (spoiled.length > 0) {
+    const list = spoiled.map((b) => `«${b.name.replace(/<br>/g, ' ')}» — ${b.misses}`).join(', ');
     parts.push(C.note(
-      'На этой неделе шагов не добавилось — но и не убавилось. Прогресс уровня не откатывается ни от жалоб, ни от инцидентов, ни от пропусков.',
+      `Замечания в счёте: ${list}. Знаки не обнуляются: замечание занимает одно место среди последних доставок или смен и со временем выходит из счёта само.`,
       'shield',
     ));
   }
 
-  parts.push(C.levels(path,
-    'Зачётная — смена, отработанная полностью и без замечаний. Пропуск не обнуляет путь, просто не добавляет шаг.'));
-  parts.push(C.badges(rookie ? 'Первые шаги' : 'Знаки', s.badges));
   parts.push(C.praise(s.praise));
 
-  if (rookie) {
-    parts.push(C.note(
-      'Шаги первой недели — маленькие и почти все достижимые. Пустой экран в первый день демотивирует сильнее, чем отсутствие наград вообще.',
-    ));
-  } else if (reset.length > 0) {
-    const names = reset.map((b) => `«${b.name.replace(/<br>/g, ' ')}»`).join(', ');
-    parts.push(C.note(
-      `Ушли на перезапуск: ${names}. Счётчики набираются заново — ничего не потеряно навсегда.`,
-      'info', 'warn',
-    ));
-  }
+  parts.push(rookie
+    ? C.note('Первые шаги — маленькие и почти все достижимые. Пустой экран в первый день демотивирует сильнее, чем отсутствие наград вообще.')
+    : C.note('Полученный знак остаётся навсегда. Знака «без происшествий» нет намеренно: он делал бы сообщение об аварии невыгодным.'));
 
   return parts.join('');
 }
 
 /* ─────────────────────────── ЛИГА ─────────────────────────── */
 
+function pointsBreakdown(s: Snapshot): string {
+  return C.stats('Из чего баллы', [
+    { k: 'Оценки клиентов', v: String(s.buckets.ratings) },
+    { k: 'Смены', v: String(s.buckets.shifts) },
+    { k: 'Возврат тары', v: String(s.buckets.tare) },
+    { k: 'Помощь и обучение', v: String(s.buckets.help) },
+  ],
+    'Время в пути, скорость доставки и выход на слот в баллы не входят. Совсем.',
+    `Сумма строк: <b>${s.buckets.ratings} + ${s.buckets.shifts} + ${s.buckets.tare} + ${s.buckets.help} = ${s.weekPoints}</b>. `
+    + 'Это и есть балл в кольце на «Смене» — цифры не разъезжаются, потому что считает один движок.');
+}
+
 function league(s: Snapshot): string {
   if (s.isRookie) {
     return [
-      C.unlock('off', 'Лига пока закрыта', `Откроется на ${RULES.rookieDays + 1}-й день работы.`),
+      C.unlock('paused', 'Лига пока недоступна', `Включить её можно после ${RULES.rookieShifts} смен — и только по желанию.`),
       C.card({
-        label: 'Почему так', title: 'Сначала научиться, потом соревноваться',
-        note: 'В первые две недели скорость и точность растут сами. Если поставить новичка в таблицу рядом с людьми, у которых 300 смен, он увидит только своё последнее место — и уйдёт.',
+        label: 'Почему так', title: 'Сначала научиться',
+        note: 'В первые смены точность растёт сама. Если поставить новичка рядом с людьми, у которых 300 смен, он увидит только то, что он внизу, — и уйдёт. В исследованиях сравнение с другими сильнее всего вредило именно неопытным.',
       }),
-      C.card({
-        tone: 'flat', label: 'Когда откроется', title: s.league.name,
-        note: `Курьеры на велосипеде, тот же район, сопоставимый стаж. ${s.league.size} человека, из них ${s.league.promote} идут вверх каждую неделю.`,
-      }),
-      C.note('Отток курьеров сосредоточен в первых двух неделях. Всё, что в этот период сравнивает человека с другими, работает против удержания.', 'shield'),
+      C.note('Отток курьеров сосредоточен в первых неделях. Всё, что в этот период сравнивает человека с другими, работает против удержания.', 'shield'),
       C.rulesLink(),
     ].join('');
   }
 
-  const warn = isDip(s);
-  // Показываем окрестность своего места, а не недосягаемый топ.
-  const from = Math.max(0, s.league.rank - 4);
-  const rows = s.league.rows.slice(from, from + 7);
+  if (!s.league) {
+    return [
+      C.selfCard(s.weekPoints, s.self.average),
+      pointsBreakdown(s),
+      C.leagueInvite(RULES.league.name, RULES.league.cohort.length + 1, RULES.league.windowWeeks),
+      C.note('Почему лига выключена по умолчанию: в полевых исследованиях сравнение с другими помогало сильным и вредило отстающим. Поэтому это эксперимент по желанию, а не часть программы — а сравнение с собой есть у всех.'),
+      C.rulesLink(),
+    ].join('');
+  }
 
+  const l = s.league;
   return [
-    C.card({ tone: 'flat', label: s.league.name, title: '2 дня до итогов', note: `${s.league.size} курьера · велосипед · стаж от полугода` }),
-    warn
-      ? C.note('Ты в нижней части таблицы. Это не меняет ничего в работе: заказов приходит столько же, оплата не снижается, из лиги никто не вылетает.', 'shield', 'warn')
-      : C.note('Ты сравниваешься с курьерами похожего профиля. Общего топа по компании нет — и не будет.'),
-    C.board(rows, `↑ ${s.league.promote} мест переходят в следующую лигу`, warn ? 'warn' : undefined),
-    C.stats('Из чего баллы', [
-      { k: 'Оценки клиентов', v: String(s.buckets.ratings) },
-      { k: 'Смены и слоты', v: String(s.buckets.slots) },
-      { k: 'Возврат тары', v: String(s.buckets.tare) },
-      { k: 'Помощь коллегам', v: String(s.buckets.help) },
-    ],
-      'Время в пути и скорость доставки в баллы не входят. Совсем.',
-      `Сумма строк: <b>${s.buckets.ratings} + ${s.buckets.slots} + ${s.buckets.tare} + ${s.buckets.help} = ${s.weekPoints}</b>. `
-      + 'Это и есть балл в кольце на «Смене» — цифры не разъезжаются, потому что считает один движок.'),
+    C.card({
+      tone: 'flat', label: l.name, title: `Средний балл за ${RULES.league.windowWeeks} недели — ${l.score}`,
+      note: `${l.size} курьера · велосипед · стаж от полугода. Одна плохая неделя место не решает: счёт идёт за ${RULES.league.windowWeeks}.`,
+    }),
+    C.thirds(l),
+    C.note('Ни мест, ни имён — ни твоих, ни чужих. Верхняя треть получает отметку в профиле на следующий месяц, и только её: на слоты, заказы и оплату лига не влияет.', 'shield'),
+    C.selfCard(s.weekPoints, s.self.average),
+    pointsBreakdown(s),
+    C.leagueLeave(),
     C.rulesLink(),
-    warn
-      ? C.card({ tone: 'green', label: 'Следующая неделя', title: 'Счёт обнуляется в понедельник', note: 'Лига считается за неделю, а не накопительно. Плохая неделя не тянется за тобой в следующую.' })
-      : C.note('Низкое место в лиге не уменьшает количество заказов и не снижает оплату. Лига — только про призы и ранний выбор слотов.', 'shield'),
   ].join('');
 }
 
 /* ─────────────────────────── КОМАНДА ─────────────────────────── */
 
-function team(s: Snapshot, rookie: boolean): string {
-  // Вклад курьера в командный челлендж — его же чистые доставки,
-  // у новичка с коэффициентом два.
-  const mine = rookie ? s.counters.cleanDeliveries * 2 : s.counters.cleanDeliveries;
-  const others = 144; // 38 + 35 + 33 + 38 — сумма по строкам ниже
-  const total = mine + others;
-  const target = 240;
-  const pct = Math.min(100, Math.round((total / target) * 100));
+/** Заказы остальных курьеров точки за неделю: всего и без замечаний. */
+const POINT_OTHERS = { all: 720, clean: 705 };
+/** Цель точки — доля заказов без замечаний, а не их количество. */
+const POINT_TARGET_PCT = 98;
 
-  const rows = [
-    { av: 'М', name: 'Марина К.', val: '38' },
-    { av: 'Т', name: 'Тимур А.', val: '35' },
-    { av: s.isRookie ? 'А' : 'И', name: rookie ? 'Ты (×2)' : 'Ты', val: String(mine), me: true },
-    { av: 'Ж', name: 'Женя Л.', val: '33' },
-    { av: '+15', name: 'остальные курьеры точки', val: '38' },
-  ].sort((a, b) => Number(b.val) - Number(a.val));
+function team(s: Snapshot, rookie: boolean): string {
+  // Заказы новичка в долю точки не входят — ни в плюс, ни в минус.
+  const all = POINT_OTHERS.all + (rookie ? 0 : s.counters.deliveries);
+  const clean = POINT_OTHERS.clean + (rookie ? 0 : s.counters.cleanDeliveries);
+  const share = (clean / all) * 100;
+  const reached = share >= POINT_TARGET_PCT;
+  const shareText = share.toFixed(1).replace('.', ',');
+  // Полоса показывает путь от 95% до цели: иначе 97,7 и 98,1 выглядят одинаково
+  const pct = Math.max(0, Math.min(100, Math.round(((share - 95) / (POINT_TARGET_PCT - 95)) * 100)));
 
   return [
     C.goal({
-      tone: 'green', label: 'Челлендж недели', title: 'Неделя бережной доставки',
+      tone: 'green', label: 'Цель точки на неделю', title: 'Неделя бережной доставки',
       note: 'Профсоюзная, 43 — вся точка целиком, 19 курьеров',
-      pct, left: `${total} из ${target} заказов без замечаний`, right: `${pct} %`,
+      pct, left: `${clean} из ${all} заказов без замечаний`, right: `${shareText}% при цели ${POINT_TARGET_PCT}%`,
     }),
     rookie
-      ? C.card({ tone: 'flat', label: 'Твой вклад', title: 'Считается за двоих', note: `Первые две недели каждый твой чистый заказ идёт в общий счёт с коэффициентом два: ${s.counters.cleanDeliveries} × 2 = ${mine}. Команде выгодно, чтобы ты втянулась, а не чтобы тебя обошли.` })
+      ? C.card({ tone: 'flat', label: 'Твои заказы', title: 'Пока не в общем счёте', note: `Первые ${RULES.rookieShifts} смен твои заказы в долю точки не входят — ни в плюс, ни в минус. Учиться можно, не думая о том, что подводишь команду.` })
       : '',
-    C.contrib('Кто как вложился', rows, 'Внутри точки места не показываются — важен только общий результат.'),
-    pct >= 100
-      ? C.card({ tone: 'green', label: 'Взяли', title: 'Завтрак на точке в понедельник', note: 'Его получает вся смена, включая тех, кто вложился меньше.' })
-      : C.card({ tone: 'green', label: 'Если возьмём', title: `Не хватает ${target - total} чистых заказов`, note: 'Завтрак на точке в понедельник и ранний выбор слотов для всей смены — не только для тех, кто вложился больше всех.' }),
+    reached
+      ? C.card({ tone: 'green', label: 'Взяли', title: 'Завтрак на точке в понедельник', note: 'Его получает вся смена — и те, у кого неделя не задалась.' })
+      : C.card({ tone: 'green', label: 'Если дотянем', title: 'Завтрак на точке в понедельник', note: `Сейчас ${shareText}% при цели ${POINT_TARGET_PCT}%. Получит вся смена — не только те, у кого всё гладко.` }),
     C.praise(s.praise),
-    C.note('Командный челлендж намеренно не показывает, кто «тянет вниз». Иначе плохая неделя одного человека превращается в конфликт на точке.', 'team'),
+    C.note('Цель точки — порог, а не соревнование. Считается доля заказов без замечаний, а не их количество: объём на точке зависит от загрузки, а не от старания. Таблицы вкладов нет, точки между собой не сравниваются — кто «тянет вниз», не видно никому.', 'team'),
   ].join('');
 }
 
 /* ─────────────────────────── СЛОТЫ ─────────────────────────── */
 
 function slots(s: Snapshot, state: AppState): string {
-  const parts: string[] = [C.unlock(s.access.state, s.access.title, s.access.sub)];
+  const a = s.access;
+  const r = RULES.reliability;
+  const parts: string[] = [C.unlock(a.state, a.title, a.sub)];
 
-  if (s.access.reasons.length > 0) {
-    parts.push(C.fixes(
-      s.access.reasons.map((r) => ({
-        title: r.charAt(0).toUpperCase() + r.slice(1),
-        text: 'Порог считается по итогам недели, а не по одному дню.',
-      })),
-      `Если следующая неделя закроется так же, ранний доступ приостановится: выбор станет с пятницы 12:00, как у всех. Ни заказы, ни оплата при этом не меняются. Вернуть — две недели в пороге.`,
-    ));
-  }
+  if (a.state === 'paused') parts.push(C.recover(a));
 
-  parts.push(C.slots('Следующая неделя', weekSlots(state.mySlots)));
+  parts.push(C.slots('Следующая неделя', weekSlots(state.mySlots, a.state === 'open')));
+  parts.push(C.note(
+    `Сейчас четверг, вечер. Слоты раннего окна открыты с 12:00 тем, у кого оно есть. Остальные слоты откроются в пятницу в 12:00 всем сразу — чтобы без раннего окна не оставались одни неудобные часы.`,
+    'clock',
+  ));
 
   if (s.isRookie) {
     parts.push(C.card({
-      tone: 'green', label: 'Зато', title: 'Слоты первой недели закреплены за тобой',
-      note: 'Пока идёт обучение, график согласован с наставником. Их никто не заберёт, даже если разберут всё остальное.',
+      tone: 'green', label: `Первые ${RULES.rookieShifts} смен`, title: 'Раннее окно — без условий',
+      note: 'Удобное расписание важнее всего именно в начале: в первые недели решается, останется ли человек. Поэтому новички бронируют наравне с самыми надёжными.',
     }));
   }
 
-  parts.push(C.stats('Порог раннего доступа', [
-    { k: 'Баллов за неделю', v: `${s.weekPoints} из ${RULES.access.minWeekPoints}` },
-    { k: 'Пропущено слотов', v: `${s.counters.missedSlots}, допустимо ${RULES.access.maxMissedSlots}` },
-    { k: 'Уровень', v: s.level.current.name },
-    { k: 'Часов за неделю', v: `${s.load.hours} из ${s.load.maxHours}` },
+  parts.push(C.stats('Надёжность слотов', [
+    { k: `Забронировано за ${r.windowWeeks} недели`, v: String(a.booked) },
+    { k: 'Отработано', v: C.half(a.kept) },
+    { k: 'Доля', v: a.pct === null ? '—' : `${a.pct}% при пороге ${a.thresholdPct}%` },
   ],
-    'Ранний доступ — единственное, чем управляет результат недели. Поток заказов и ставка от уровня не зависят никогда.',
-    'Порог виден целиком и заранее. Внезапных понижений в системе нет: сначала неделя предупреждения, только потом изменение.'));
+    'Считается одно: вышел ли ты на слот, который сам забронировал. Оценки клиентов, жалобы, тара и баллы недели сюда не входят.',
+    `Отказ не позже чем за ${r.freeCancelHours} часа до слота — бесплатный и в счёт не идёт. Отказ позже — половина пропуска. Порог один для всех и не зависит от того, как работают другие.`));
+
+  parts.push(C.card({
+    label: 'Что не идёт в счёт', title: 'Не по твоей вине — не пропуск',
+    note: 'Слот сняла или перенесла компания, сбой приложения, штормовое предупреждение, инцидент, болезнь — без справки. Отметь причину в «Не по моей вине»: то, что система видит сама, применяется сразу.',
+  }));
+  parts.push(C.card({
+    tone: 'flat', label: 'Обещание с двух сторон', title: 'Слот — обязательство и для компании',
+    note: 'Если слот сняла компания или он прошёл без заказов, надёжность не страдает. Чем компенсировать такой час — решение компании: в концепте это место оставлено открытым.',
+  }));
+  parts.push(C.note(
+    'Раннее окно — для курьеров, которые бронируют слоты сами. Штатным график задаёт работодатель, курьерам партнёрских компаний смены распределяет их компания.',
+    'team',
+  ));
   parts.push(C.rulesLink());
 
   return parts.join('');
@@ -340,13 +345,13 @@ function feedScreen(s: Snapshot, unread: number): string {
         ? `${unread} ${plural(unread, 'новое событие', 'новых события', 'новых событий')}`
         : 'Всё просмотрено',
       note: wins > 0
-        ? `Среди них ${wins} ${plural(wins, 'веха', 'вехи', 'вех')}: знаки, уровень и доступ к слотам отмечены отдельно.`
-        : 'Вех пока нет — они появятся, когда закроется знак, поднимется уровень или изменится доступ к слотам.',
+        ? `Среди них ${wins} ${plural(wins, 'веха', 'вехи', 'вех')}: знаки, уровень и раннее окно отмечены отдельно.`
+        : 'Вех пока нет — они появятся, когда закроется знак, поднимется уровень или изменится раннее окно.',
     }),
     C.nudges(s.nudges),
     C.feed(s.feed, unread),
     C.note(
-      'Лента — единственное место, где видно, что вообще произошло. Без неё геймификация невидима между открытиями приложения: знак закрылся, а человек об этом не узнал.',
+      'Лента — единственное место, где видно, что вообще произошло. Без неё всё меняется молча: знак закрылся, а человек об этом не узнал.',
     ),
   ].join('');
 }

@@ -3,7 +3,7 @@ import { disputable } from '../state/appeals';
 import { SCENARIOS } from '../state/scenarios';
 import {
   ackIncident, closeSheet, contest, getState, openSheet, pickDispute, resolveAppeal,
-  setScenario, setScreen, subscribe, takeRest, toggleCheck, toggleSlot,
+  setScenario, setScreen, subscribe, takeRest, toggleCheck, toggleLeague, toggleSlot,
   type AppState, type SheetId,
 } from '../state/store';
 import { appealSheet, rulesSheet } from './components';
@@ -143,8 +143,15 @@ export function start(root: HTMLElement): void {
     const resolve = target.closest<HTMLElement>('[data-appeal-resolve]');
     if (resolve) { resolveAppeal(Number(resolve.dataset.appealResolve)); return; }
 
-    if (target.closest('[data-rest]')) { takeRest(); toast('Завтрашний слот освобождён заранее. 0 баллов — это не пропуск.'); return; }
+    if (target.closest('[data-rest]')) { takeRest(); toast('Завтрашний слот освобождён заранее: бесплатно, в надёжность не идёт.'); return; }
     if (target.closest('[data-ack]')) { ackIncident(); return; }
+    if (target.closest('[data-league]')) {
+      toggleLeague();
+      toast(getState().leagueOptIn
+        ? 'Лига включена. Выйти можно в любой момент.'
+        : 'Лига выключена. Последствий нет.');
+      return;
+    }
     if (target.closest('[data-install]')) { void install(); return; }
 
     const slot = target.closest<HTMLElement>('[data-slot]');

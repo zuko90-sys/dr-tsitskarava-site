@@ -1,24 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { evaluate } from './engine';
+import { evaluate, forgivenRating } from './engine';
 import { RULES } from './rules';
 import type { CourierEvent, EvaluateContext } from './types';
 import { SCENARIOS, scenarioById } from '../state/scenarios';
 
-const CTX: EvaluateContext = { dayNumber: 200, shiftsBefore: 0, weeksBelow: 0, courierName: 'Ты' };
+// По умолчанию — опытный курьер: 100 зачётных смен, история слотов чистая
+const CTX: EvaluateContext = { shiftsBefore: 100 };
 const ctx = (over: Partial<EvaluateContext> = {}): EvaluateContext => ({ ...CTX, ...over });
 const run = (events: CourierEvent[], over: Partial<EvaluateContext> = {}) =>
   evaluate(events, RULES, ctx(over));
+const scenario = (id: string) => {
+  const sc = scenarioById(id);
+  return evaluate(sc.events, RULES, sc.ctx);
+};
+
+const many = (n: number, make: (i: number) => CourierEvent): CourierEvent[] =>
+  Array.from({ length: n }, (_, i) => make(i));
+const delivery = (at = 'Пн'): CourierEvent => ({ type: 'delivery', at, clean: true });
+const shiftOf = (at: string, hours?: number): CourierEvent => ({ type: 'shift_closed', at, clean: true, hours });
 
 describe('баллы', () => {
   it('складываются по таблице правил', () => {
     const s = run([
       { type: 'shift_closed', at: 'Пн', clean: true },  // +12
-      { type: 'slot_attended', at: 'Пн' },              // +5
-      { type: 'rating', at: 'Пн', stars: 5 },           // +3
+      { type: 'rating', at: 'Пн', stars: 5 },           // +2
       { type: 'tare_returned', at: 'Пн', all: true },   // +4
+      { type: 'helped', at: 'Пн' },                     // +6
     ]);
     expect(s.weekPoints).toBe(24);
-    expect(s.buckets).toEqual({ slots: 17, ratings: 3, tare: 4, help: 0 });
+    expect(s.buckets).toEqual({ shifts: 12, ratings: 2, tare: 4, help: 6 });
   });
 
   it('итог всегда равен сумме строк разбора', () => {
@@ -39,14 +49,25 @@ describe('баллы', () => {
     expect(s.weekPoints).toBe(0);
   });
 
-  it('пропуск слота с предупреждением не штрафуется, без предупреждения — да', () => {
-    const warned = run([{ type: 'slot_missed', at: 'Вт', warnedAhead: true }]);
-    const silent = run([
-      { type: 'slot_attended', at: 'Пн' }, { type: 'slot_attended', at: 'Пн' },
-      { type: 'slot_missed', at: 'Вт', warnedAhead: false },
-    ]);
-    expect(warned.weekPoints).toBe(0);
-    expect(silent.buckets.slots).toBe(2); // 5 + 5 − 8
+  it('за выход на слот не платят и за неявку не штрафуют', () => {
+    // Плата за явку превращает норму в сделку — в экспериментах она увеличивала прогулы
+    const base = run([{ type: 'shift_closed', at: 'Пн', clean: true }]).weekPoints;
+    const attended = run([{ type: 'shift_closed', at: 'Пн', clean: true }, { type: 'slot_attended', at: 'Пн' }]);
+    const noShow = run([{ type: 'shift_closed', at: 'Пн', clean: true }, { type: 'slot_missed', at: 'Вт', warnedAhead: false }]);
+    expect(attended.weekPoints).toBe(base);
+    expect(noShow.weekPoints).toBe(base);
+  });
+
+  it('жалоба на опоздание не стоит ничего: время в баллы не входит и через жалобу', () => {
+    const base = run([{ type: 'rating', at: 'Пн', stars: 5 }]).weekPoints;
+    const late = run([{ type: 'rating', at: 'Пн', stars: 5 }, { type: 'complaint', at: 'Пн', kind: 'late' }]);
+    expect(late.weekPoints).toBe(base);
+    expect(late.fixes).toHaveLength(0);
+  });
+
+  it('ни одно правило не называет скорость, время в пути или количество заказов', () => {
+    const text = JSON.stringify([RULES.points, RULES.badges, RULES.rookieBadges, RULES.compliments, RULES.goal]);
+    expect(/быстр|скорост|в пути|за час/i.test(text.replace(/время в пути зависит/g, ''))).toBe(false);
   });
 
   it('инцидент не отнимает баллов — иначе о падениях перестанут сообщать', () => {
@@ -56,6 +77,41 @@ describe('баллы', () => {
       { type: 'incident', at: 'Пн' },
     ]);
     expect(after.weekPoints).toBe(before.weekPoints);
+  });
+});
+
+describe('оценки клиентов', () => {
+  const fives = many(3, () => ({ type: 'rating', at: 'Пн', stars: 5 }) as CourierEvent);
+
+  it('худшая оценка недели в счёт не идёт', () => {
+    const s = run([...fives, { type: 'rating', at: 'Пн', stars: 1 }]);
+    expect(s.weekPoints).toBe(6);       // три пятёрки, единица отброшена
+    expect(s.rating).toBe(5);
+    expect(s.counters.lowRatings).toBe(0);
+  });
+
+  it('отбрасывается одна оценка, самая низкая', () => {
+    const events: CourierEvent[] = [
+      ...fives,
+      { type: 'rating', at: 'Пн', stars: 2 },
+      { type: 'rating', at: 'Пн', stars: 1 },
+    ];
+    expect(forgivenRating(events, RULES)).toBe(4);
+    expect(run(events).weekPoints).toBe(6 - 1);  // двойка считается, единица нет
+  });
+
+  it('четвёрки и пятёрки не отбрасываются', () => {
+    const events: CourierEvent[] = [...fives, { type: 'rating', at: 'Пн', stars: 4 }];
+    expect(forgivenRating(events, RULES)).toBe(-1);
+    expect(run(events).weekPoints).toBe(7);
+  });
+
+  it('в ленте отброшенная оценка видна — с зачёркнутой ценой', () => {
+    const s = run([...fives, { type: 'rating', at: 'Пн', stars: 1 }]);
+    const row = s.feed.find((f) => f.kind === 'excused')!;
+    expect(row.text).toBe('Оценка 1');
+    expect(row.detail).toContain('худшая оценка недели');
+    expect(row.delta).toBe(-3);
   });
 });
 
@@ -85,130 +141,172 @@ describe('уровни', () => {
   });
 
   it('новичок с нуля стоит на первом уровне, а не проваливается ниже', () => {
-    const s = run([], { dayNumber: 1 });
+    const s = run([], { shiftsBefore: 0 });
     expect(s.level.current.name).toBe('Новичок');
     expect(s.level.done).toBe(0);
     expect(s.level.pct).toBe(0);
   });
 });
 
-describe('знаки', () => {
-  it('набираются подряд и обнуляются сбрасывающим событием', () => {
-    const s = run([
-      ...Array.from({ length: 40 }, () => ({ type: 'delivery', at: 'Пн', clean: true }) as CourierEvent),
-      { type: 'complaint', at: 'Вт', kind: 'damage' },
-      ...Array.from({ length: 7 }, () => ({ type: 'delivery', at: 'Ср', clean: true }) as CourierEvent),
-    ]);
-    const care = s.badges.find((b) => b.id === 'care')!;
-    expect(care.done).toBe(7);
-    expect(care.wasReset).toBe(true);
-    expect(care.earned).toBe(false);
+describe('новичок', () => {
+  it('считается сменами, а не днями: первые 30 зачётных', () => {
+    expect(run([], { shiftsBefore: 0 }).isRookie).toBe(true);
+    expect(run([], { shiftsBefore: 29 }).isRookie).toBe(true);
+    expect(run([], { shiftsBefore: 30 }).isRookie).toBe(false);
   });
 
-  it('обнуление знака не трогает баллы', () => {
-    const withReset = run([
-      ...Array.from({ length: 5 }, () => ({ type: 'delivery', at: 'Пн', clean: true }) as CourierEvent),
-      { type: 'incident', at: 'Вт' },
+  it('у новичка свой набор знаков, и лига ему не считается даже по желанию', () => {
+    const s = run([delivery()], { shiftsBefore: 3, leagueOptIn: true });
+    expect(s.badges.map((b) => b.id)).toContain('first_delivery');
+    expect(s.league).toBeNull();
+  });
+
+  it('тридцатая смена заканчивает режим новичка', () => {
+    const s = run([{ type: 'shift_closed', at: 'Пн', clean: true }], { shiftsBefore: 29 });
+    expect(s.isRookie).toBe(false);
+    expect(s.badges.map((b) => b.id)).toContain('care');
+  });
+});
+
+describe('знаки', () => {
+  const care = (events: CourierEvent[], before = 0) =>
+    run(events, { badgesBefore: { care: before } }).badges.find((b) => b.id === 'care')!;
+
+  it('жалоба не обнуляет знак: она занимает одно место в окне', () => {
+    const s = care([
+      ...many(40, () => delivery()),
+      { type: 'complaint', at: 'Вт', kind: 'damage' },
+      ...many(7, () => delivery('Ср')),
     ]);
-    expect(withReset.weekPoints).toBe(0);
-    expect(withReset.badges.find((b) => b.id === 'zero')!.done).toBe(0);
+    expect(s.done).toBe(47);
+    expect(s.misses).toBe(1);
+    expect(s.earned).toBe(false);
+  });
+
+  it('знак с окном получают при замечаниях: 100 чистых из последних 110', () => {
+    const s = care([
+      ...many(50, () => delivery()),
+      ...many(5, () => ({ type: 'complaint', at: 'Вт', kind: 'damage' }) as CourierEvent),
+      ...many(50, () => delivery('Ср')),
+    ]);
+    expect(s.earned).toBe(true);
+    expect(s.misses).toBe(5);
+  });
+
+  it('старое замечание выходит из окна само', () => {
+    const s = care([
+      { type: 'complaint', at: 'Пн', kind: 'damage' },
+      ...many(110, () => delivery('Вт')),
+    ]);
+    expect(s.misses).toBe(0);
+    expect(s.done).toBe(100);
+  });
+
+  it('полученный знак остаётся навсегда, даже если потом окно испортилось', () => {
+    const s = care(many(20, () => ({ type: 'complaint', at: 'Пн', kind: 'damage' }) as CourierEvent), 100);
+    expect(s.earned).toBe(true);
+    expect(s.done).toBe(90);
   });
 
   it('учитывает прогресс, накопленный до начала журнала', () => {
-    const events = Array.from({ length: 64 }, () => ({ type: 'delivery', at: 'Пн', clean: true }) as CourierEvent);
-    expect(run(events).badges.find((b) => b.id === 'care')!.earned).toBe(false);
-    expect(run(events, { badgesBefore: { care: 36 } }).badges.find((b) => b.id === 'care')!.earned).toBe(true);
+    const events = many(64, () => delivery());
+    expect(care(events).earned).toBe(false);
+    expect(care(events, 36).earned).toBe(true);
   });
 
-  it('сброс обнуляет и накопленное раньше — иначе «подряд» перестаёт значить подряд', () => {
-    const s = run(
-      [{ type: 'complaint', at: 'Пн', kind: 'damage' }, { type: 'delivery', at: 'Вт', clean: true }],
-      { badgesBefore: { care: 99 } },
-    );
-    const care = s.badges.find((b) => b.id === 'care')!;
-    expect(care.done).toBe(1);
-    expect(care.wasReset).toBe(true);
-  });
-
-  it('выдаётся, когда счётчик дошёл до порога', () => {
-    const s = run(Array.from({ length: 3 }, () => ({ type: 'mentored', at: 'Пн' }) as CourierEvent));
+  it('накопительный знак просто растёт', () => {
+    const s = run(many(3, () => ({ type: 'mentored', at: 'Пн' }) as CourierEvent));
     expect(s.badges.find((b) => b.id === 'mentor')!.earned).toBe(true);
   });
 
-  it('в первые две недели действует отдельный набор', () => {
-    const rookie = run([{ type: 'delivery', at: 'Пн', clean: true }], { dayNumber: 4 });
-    const veteran = run([{ type: 'delivery', at: 'Пн', clean: true }], { dayNumber: 40 });
-    expect(rookie.isRookie).toBe(true);
-    expect(rookie.badges.map((b) => b.id)).toContain('first_delivery');
-    expect(veteran.isRookie).toBe(false);
-    expect(veteran.badges.map((b) => b.id)).not.toContain('first_delivery');
+  it('ни один знак не зависит от инцидента', () => {
+    const quiet = run(many(5, () => delivery()), { badgesBefore: { care: 50, tare: 10 } });
+    const crashed = run([{ type: 'incident', at: 'Пн' }, ...many(5, () => delivery())], { badgesBefore: { care: 50, tare: 10 } });
+    expect(crashed.badges).toEqual(quiet.badges);
+    expect(RULES.badges.some((b) => /инцидент|происшеств|ДТП/i.test(b.name + b.how.replace(/не за то, что ничего не случилось/, '')))).toBe(false);
+  });
+
+  it('вместо знака «без происшествий» — тест по ПДД и уроки', () => {
+    const s = run([
+      { type: 'pdd_test', at: 'Пн' },
+      { type: 'training', at: 'Пн', topic: 'Упаковка хрупкого' },
+    ]);
+    expect(s.badges.find((b) => b.id === 'pdd')!.earned).toBe(true);
+    expect(s.badges.find((b) => b.id === 'school')!.done).toBe(1);
+    expect(s.weekPoints).toBe(0);
+    expect(s.feed.find((f) => f.text === 'Урок пройден')!.detail).toBe('Упаковка хрупкого');
   });
 });
 
-describe('лига', () => {
-  it('место пересчитывается от набранных баллов', () => {
-    const strong = run(Array.from({ length: 40 }, () => ({ type: 'mentored', at: 'Пн' }) as CourierEvent));
-    const weak = run([]);
-    expect(strong.league.rank).toBeLessThan(weak.league.rank);
-    expect(weak.league.rank).toBe(weak.league.size);
+describe('раннее окно бронирования', () => {
+  const attended = (n: number) => many(n, (i) => ({ type: 'slot_attended', at: String(i) }) as CourierEvent);
+  const noShow = (at = 'Вт'): CourierEvent => ({ type: 'slot_missed', at, warnedAhead: false });
+
+  it('открыто, когда курьер выходит на свои слоты', () => {
+    const s = run(attended(5), { slotsBefore: { booked: 15, kept: 15 } });
+    expect(s.access.state).toBe('open');
+    expect(s.access.pct).toBe(100);
   });
 
-  it('в лиге всегда 24 человека, включая самого курьера', () => {
-    expect(run([]).league.size).toBe(RULES.league.cohort.length + 1);
+  it('порог фиксированный: ровно 90% — ещё открыто, ниже — пауза', () => {
+    expect(run([], { slotsBefore: { booked: 20, kept: 18 } }).access.state).toBe('open');
+    const paused = run([], { slotsBefore: { booked: 20, kept: 17 } }).access;
+    expect(paused.state).toBe('paused');
+    expect(paused.pct).toBe(85);
   });
 
-  it('соседи заданы в той же шкале, что считает движок', () => {
-    // Иначе место в лиге бессмысленно: свои баллы из одной системы, чужие из другой.
-    const steady = evaluate(scenarioById('steady').events, RULES, scenarioById('steady').ctx);
-    const dip = evaluate(scenarioById('dip').events, RULES, scenarioById('dip').ctx);
-    expect(steady.league.rank).toBe(7);
-    expect(dip.league.rank).toBe(19);
-    const spread = RULES.league.cohort.map((c) => c.points);
-    expect(Math.max(...spread)).toBeLessThan(steady.weekPoints * 2);
+  it('не зависит ни от баллов, ни от оценок, ни от жалоб', () => {
+    const bad = run([
+      ...attended(5),
+      ...many(6, () => ({ type: 'rating', at: 'Пн', stars: 1 }) as CourierEvent),
+      ...many(4, () => ({ type: 'complaint', at: 'Пн', kind: 'damage' }) as CourierEvent),
+    ], { slotsBefore: { booked: 15, kept: 15 } });
+    expect(bad.weekPoints).toBe(0);
+    expect(bad.access.state).toBe('open');
   });
 
-  it('линия перехода стоит на шестом месте', () => {
-    const rows = run([]).league.rows;
-    expect(rows.filter((r) => r.cut)).toHaveLength(1);
-    expect(rows.find((r) => r.cut)!.pos).toBe(RULES.league.promote);
-  });
-});
-
-describe('ранний доступ к слотам', () => {
-  const good = (): CourierEvent[] => [
-    ...Array.from({ length: 5 }, (_, i) => ({ type: 'shift_closed', at: String(i), clean: true }) as CourierEvent),
-    ...Array.from({ length: 5 }, (_, i) => ({ type: 'slot_attended', at: String(i) }) as CourierEvent),
-    ...Array.from({ length: 5 }, (_, i) => ({ type: 'tare_returned', at: String(i), all: true }) as CourierEvent),
-  ];
-
-  it('открыт при хорошей неделе', () => {
-    expect(run(good(), { shiftsBefore: 67 }).access.state).toBe('open');
+  it('отказ за сутки бесплатен: в счёт не идёт вовсе', () => {
+    const s = run([...attended(4), { type: 'slot_missed', at: 'Пт', warnedAhead: true }], { slotsBefore: { booked: 15, kept: 15 } });
+    expect(s.access.booked).toBe(19);
+    expect(s.access.pct).toBe(100);
   });
 
-  it('закрыт до уровня «Свой человек», сколько бы баллов ни было', () => {
-    const s = run(good(), { shiftsBefore: 0 });
-    expect(s.access.state).toBe('off');
-    expect(s.access.title).toContain('пока недоступен');
+  it('поздний отказ — половина пропуска, неявка — целый', () => {
+    const before = { slotsBefore: { booked: 9, kept: 9 } };
+    const late = run([{ type: 'slot_missed', at: 'Пт', warnedAhead: true, late: true }], before).access;
+    const miss = run([noShow()], before).access;
+    expect(late.booked).toBe(10);
+    expect(late.kept).toBe(9.5);
+    expect(late.pct).toBe(95);
+    expect(miss.kept).toBe(9);
+    expect(miss.pct).toBe(90);
   });
 
-  it('первая просевшая неделя даёт предупреждение, а не отключение', () => {
-    const s = run([
-      { type: 'shift_closed', at: 'Пн', clean: true },
-      { type: 'slot_missed', at: 'Вт', warnedAhead: false },
-      { type: 'slot_missed', at: 'Чт', warnedAhead: false },
-    ], { shiftsBefore: 67, weeksBelow: 0 });
-    expect(s.access.state).toBe('warn');
-    expect(s.access.reasons.length).toBeGreaterThan(0);
+  it('новичок бронирует в раннем окне без условий', () => {
+    const s = run([noShow(), noShow('Ср')], { shiftsBefore: 5, slotsBefore: { booked: 4, kept: 2 } });
+    expect(s.access.state).toBe('open');
+    expect(s.access.reason).toBe('newcomer');
   });
 
-  it('вторая подряд — отключение, и оно объяснено', () => {
-    const s = run([
-      { type: 'shift_closed', at: 'Пн', clean: true },
-      { type: 'slot_missed', at: 'Вт', warnedAhead: false },
-      { type: 'slot_missed', at: 'Чт', warnedAhead: false },
-    ], { shiftsBefore: 67, weeksBelow: 1 });
-    expect(s.access.state).toBe('off');
+  it('пауза называет путь назад: сколько выходов без пропуска нужно', () => {
+    const s = run([], { slotsBefore: { booked: 20, kept: 17 } });
+    expect(s.access.toRecover).toBe(10);                    // (17+10)/(20+10) = 90%
     expect(s.access.sub).toContain('оплата не меняются');
+    expect(s.nudges[0].text).toBe('Раннее окно бронирования');
+    expect(s.nudges[0].detail).toContain('ещё 10 выходов');
+  });
+
+  it('нет броней — нет и паузы', () => {
+    const s = run([]);
+    expect(s.access.state).toBe('open');
+    expect(s.access.pct).toBeNull();
+  });
+
+  it('смена состояния окна попадает в ленту', () => {
+    const s = run([noShow(), noShow('Ср'), noShow('Чт')], { slotsBefore: { booked: 15, kept: 15 } });
+    const row = s.feed.find((f) => f.kind === 'access')!;
+    expect(row.text).toBe('Раннее окно на паузе');
+    expect(row.at).toBe('Ср');   // 15/17 — первая неявка ещё в пороге, вторая уже нет
   });
 });
 
@@ -222,7 +320,53 @@ describe('что подтянуть', () => {
       { type: 'slot_missed', at: 'Вт', warnedAhead: false },
       { type: 'slot_missed', at: 'Чт', warnedAhead: false },
     ]);
-    expect(s.fixes[0].title).toBe('Пропущенных слотов: 2');
+    expect(s.fixes[0].title).toBe('Неявок на слот: 2');
+  });
+
+  it('инцидент сюда не попадает: падение — не то, что подтягивают', () => {
+    expect(run([{ type: 'incident', at: 'Пн' }]).fixes).toHaveLength(0);
+  });
+});
+
+describe('сравнение только с собой', () => {
+  it('своё среднее считается по прошлым неделям', () => {
+    expect(run([], { weeksBefore: [150, 158, 151] }).self.average).toBe(153);
+    expect(run([]).self.average).toBeNull();
+  });
+});
+
+describe('лига', () => {
+  const weeks = { weeksBefore: [150, 158, 151] };
+
+  it('без согласия курьера не считается вовсе', () => {
+    expect(run([], weeks).league).toBeNull();
+    expect(scenario('steady').league).toBeNull();
+  });
+
+  it('включённая показывает треть, а не место, и в ней нет имён', () => {
+    const sc = scenarioById('steady');
+    const l = evaluate(sc.events, RULES, { ...sc.ctx, leagueOptIn: true }).league!;
+    expect(l.third).toBe('top');
+    expect(l.size).toBe(24);
+    expect(l.thirds).toEqual([8, 8, 8]);
+    expect(Object.keys(l)).not.toContain('rows');
+    expect(JSON.stringify(RULES.league)).not.toMatch(/[А-Я][а-я]+ [А-Я]\./);
+  });
+
+  it('счёт идёт за четыре недели: одна плохая не обрушивает', () => {
+    const sc = scenarioById('dip');
+    const l = evaluate(sc.events, RULES, { ...sc.ctx, leagueOptIn: true }).league!;
+    expect(l.score).toBe(131);          // (150 + 158 + 151 + 63) / 4
+    expect(l.third).toBe('mid');
+  });
+
+  it('не влияет на раннее окно и в ленту не попадает', () => {
+    const sc = scenarioById('steady');
+    const off = evaluate(sc.events, RULES, sc.ctx);
+    const on = evaluate(sc.events, RULES, { ...sc.ctx, leagueOptIn: true });
+    expect(on.access).toEqual(off.access);
+    expect(on.feed).toEqual(off.feed);
+    expect(on.weekPoints).toBe(off.weekPoints);
   });
 });
 
@@ -236,69 +380,75 @@ describe('чистота и воспроизводимость', () => {
     const sc = scenarioById('steady');
     const copy = JSON.parse(JSON.stringify(sc.events));
     evaluate(sc.events, RULES, sc.ctx);
-    expect(sc.events).toEqual(copy);
+    expect(JSON.parse(JSON.stringify(sc.events))).toEqual(copy);
   });
 
-  it('порядок событий влияет на знаки, но не на баллы', () => {
+  it('порядок событий не влияет на баллы', () => {
     const a: CourierEvent[] = [
-      { type: 'delivery', at: 'Пн', clean: true },
-      { type: 'complaint', at: 'Вт', kind: 'damage' },
+      { type: 'rating', at: 'Пн', stars: 5 },
+      { type: 'complaint', at: 'Вт', kind: 'other' },
+      { type: 'helped', at: 'Вт' },
     ];
-    const b: CourierEvent[] = [a[1], a[0]];
-    expect(run(a).weekPoints).toBe(run(b).weekPoints);
-    expect(run(a).badges.find((x) => x.id === 'care')!.done).toBe(0);
-    expect(run(b).badges.find((x) => x.id === 'care')!.done).toBe(1);
+    expect(run(a).weekPoints).toBe(run([...a].reverse()).weekPoints);
   });
 });
 
 describe('сценарии сходятся на заявленных цифрах', () => {
-  it('ровная неделя — пять смен из пяти, доступ открыт', () => {
-    const sc = scenarioById('steady');
-    const s = evaluate(sc.events, RULES, sc.ctx);
+  it('ровная неделя — пять смен из пяти, окно открыто', () => {
+    const s = scenario('steady');
+    expect(s.weekPoints).toBe(157);
+    expect(s.buckets).toEqual({ shifts: 60, ratings: 65, tare: 20, help: 12 });
     expect(s.counters.qualifyingShifts).toBe(68);
     expect(s.level.current.name).toBe('Знаток района');
-    expect(s.counters.missedSlots).toBe(0);
     expect(s.access.state).toBe('open');
+    expect(s.access.pct).toBe(100);
     expect(s.rating).toBe(4.97);
     expect(s.goal.done).toBe(s.goal.target);
-    expect(s.badges.filter((b) => b.earned).map((b) => b.id)).toEqual(['care', 'zero', 'tare', 'local']);
+    expect(s.badges.filter((b) => b.earned).map((b) => b.id)).toEqual(['care', 'tare', 'local', 'pdd']);
+    expect(s.badges.find((b) => b.id === 'school')!.done).toBe(3);
   });
 
-  it('просевшая неделя — пропуски, жалобы, предупреждение вместо отключения', () => {
-    const sc = scenarioById('dip');
-    const s = evaluate(sc.events, RULES, sc.ctx);
+  it('просевшая неделя — пауза раннего окна вместо штрафа, знаки на месте', () => {
+    const s = scenario('dip');
+    expect(s.weekPoints).toBe(63);
     expect(s.counters.missedSlots).toBe(2);
     expect(s.counters.damageComplaints).toBe(3);
     expect(s.counters.incidents).toBe(1);
-    expect(s.access.state).toBe('warn');
-    expect(s.fixes.length).toBeGreaterThanOrEqual(3);
-    // Главное: уровень остался тот же, знаки ушли на перезапуск, а не пропали
+    expect(s.counters.cleanDeliveries).toBe(48);
+    expect(s.access.state).toBe('paused');
+    expect(s.access.pct).toBe(85);           // 17 из 20 за четыре недели
+    expect(s.fixes).toHaveLength(3);
     expect(s.level.current.name).toBe('Знаток района');
-    expect(s.badges.filter((b) => b.wasReset).map((b) => b.id)).toEqual(['care', 'zero', 'tare']);
-    // 136 накоплено раньше + 51 доставка за неделю (каждая жалоба идёт парой
-    // с повреждённой доставкой — иначе жаловаться было бы не на что)
+    // Ничего не обнулилось: счёт продолжился, замечания стоят в окне
+    const care = s.badges.find((b) => b.id === 'care')!;
+    expect(care.done).toBe(84);              // 36 накоплено + 48 чистых за неделю
+    expect(care.misses).toBe(3);
+    const tare = s.badges.find((b) => b.id === 'tare')!;
+    expect(tare.done).toBe(12);
+    expect(tare.misses).toBe(1);
     expect(s.badges.find((b) => b.id === 'local')!.done).toBe(187);
   });
 
-  it('первая неделя — режим новичка, лига ещё не в счёт', () => {
-    const sc = scenarioById('rookie');
-    const s = evaluate(sc.events, RULES, sc.ctx);
+  it('первые смены — режим новичка: без сравнения, с ранним окном', () => {
+    const s = scenario('rookie');
     expect(s.isRookie).toBe(true);
+    expect(s.weekPoints).toBe(84);
     expect(s.level.current.name).toBe('Новичок');
     expect(s.level.done).toBe(4);
-    expect(s.badges.find((b) => b.id === 'first_delivery')!.earned).toBe(true);
-    // Достижимая цель: четыре смены из пяти, а не 4 из 20
+    expect(s.access.reason).toBe('newcomer');
+    expect(s.league).toBeNull();
+    expect(s.badges.filter((b) => b.earned).map((b) => b.id)).toEqual(['pdd', 'first_delivery', 'first_shift', 'ten']);
     expect(s.goal.target).toBe(5);
   });
 });
 
 describe('лента', () => {
   it('складывает повторы в одну строку, а не показывает тридцать две', () => {
-    const s = run(Array.from({ length: 32 }, () => ({ type: 'rating', at: 'Пн', stars: 5 }) as CourierEvent));
+    const s = run(many(32, () => ({ type: 'rating', at: 'Пн', stars: 5 }) as CourierEvent));
     const fives = s.feed.filter((f) => f.text === 'Оценка 5');
     expect(fives).toHaveLength(1);
     expect(fives[0].count).toBe(32);
-    expect(fives[0].delta).toBe(96);
+    expect(fives[0].delta).toBe(64);
   });
 
   it('не сворачивает события разных дней', () => {
@@ -317,20 +467,33 @@ describe('лента', () => {
     expect(s.feed[0].text).toBe('Помог коллеге');
   });
 
-  it('отмечает получение знака', () => {
-    const s = run(Array.from({ length: 3 }, () => ({ type: 'mentored', at: 'Пн' }) as CourierEvent));
-    const win = s.feed.find((f) => f.kind === 'badge');
-    expect(win?.text).toContain('Наставник');
-    expect(win?.detail).toBe('Получен');
+  it('выход на слот в ленту не пишется, неявка — пишется с пояснением', () => {
+    // История слотов длинная и чистая: одна неявка раннее окно не трогает
+    const s = run(
+      [{ type: 'slot_attended', at: 'Пн' }, { type: 'slot_missed', at: 'Вт', warnedAhead: false }],
+      { slotsBefore: { booked: 30, kept: 30 } },
+    );
+    expect(s.feed).toHaveLength(1);
+    expect(s.feed[0].text).toBe('Неявка на слот');
+    expect(s.feed[0].detail).toContain('Баллы не снимаются');
+    expect(s.feed[0].delta).toBe(0);
   });
 
-  it('отмечает обнуление знака и говорит, сколько было', () => {
-    const s = run(
-      [{ type: 'delivery', at: 'Пн', clean: true }, { type: 'complaint', at: 'Пн', kind: 'damage' }],
-      { badgesBefore: { care: 40 } },
-    );
-    const reset = s.feed.find((f) => f.kind === 'badge_reset');
-    expect(reset?.detail).toContain('41');
+  it('отмечает получение знака', () => {
+    const s = run(many(3, () => ({ type: 'mentored', at: 'Пн' }) as CourierEvent));
+    const win = s.feed.find((f) => f.kind === 'badge');
+    expect(win?.text).toContain('Наставник');
+    expect(win?.detail).toContain('остаётся');
+  });
+
+  it('обнулений знаков в ленте не бывает', () => {
+    for (const sc of SCENARIOS) {
+      const s = evaluate(sc.events, RULES, sc.ctx);
+      // Единственное, что лента может сказать о знаке, — что он получен
+      const aboutBadges = s.feed.filter((f) => f.text.startsWith('Знак «'));
+      expect(aboutBadges.every((f) => f.kind === 'badge'), sc.label).toBe(true);
+      expect(s.feed.some((f) => /пош[её]л заново|счётчик/i.test(`${f.text} ${f.detail ?? ''}`)), sc.label).toBe(false);
+    }
   });
 
   it('отмечает подъём уровня', () => {
@@ -339,15 +502,6 @@ describe('лента', () => {
     const up = s.feed.find((f) => f.kind === 'level');
     expect(up?.text).toContain('Свой человек');
     expect(up?.detail).toBe('10 зачётных смен');
-  });
-
-  it('отмечает изменение доступа к слотам', () => {
-    const s = run([
-      ...Array.from({ length: 5 }, (_, i) => ({ type: 'shift_closed', at: String(i), clean: true }) as CourierEvent),
-      ...Array.from({ length: 5 }, (_, i) => ({ type: 'slot_attended', at: String(i) }) as CourierEvent),
-      ...Array.from({ length: 5 }, (_, i) => ({ type: 'tare_returned', at: String(i), all: true }) as CourierEvent),
-    ], { shiftsBefore: 67 });
-    expect(s.feed.some((f) => f.kind === 'access')).toBe(true);
   });
 
   it('не может разойтись с экранами: веха «знак получен» есть ровно тогда, когда знак получен', () => {
@@ -361,12 +515,6 @@ describe('лента', () => {
       }
     }
   });
-
-  it('место в лиге попадает в ленту только при пересечении линии перехода', () => {
-    // Иначе каждая пятёрка двигала бы место и лента превратилась бы в шум
-    const s = evaluate(scenarioById('steady').events, RULES, scenarioById('steady').ctx);
-    expect(s.feed.filter((f) => f.kind === 'rank').length).toBeLessThanOrEqual(2);
-  });
 });
 
 describe('ближайшие пороги', () => {
@@ -379,9 +527,13 @@ describe('ближайшие пороги', () => {
   });
 
   it('закрытая цель недели в подсказки не попадает', () => {
-    const s = evaluate(scenarioById('steady').events, RULES, scenarioById('steady').ctx);
+    const s = scenario('steady');
     expect(s.goal.done).toBe(s.goal.target);
     expect(s.nudges.some((n) => n.text === s.goal.title)).toBe(false);
+  });
+
+  it('цель недели не обещает ни слотов, ни денег', () => {
+    expect(RULES.goal.reward).toContain('не зависят');
   });
 });
 
@@ -393,45 +545,49 @@ describe('не по моей вине', () => {
     { type: 'rating', at: 'Пн', stars: 5 },
     { type: 'rating', at: 'Пн', stars: 5 },
   ];
+  const complaint = (excused?: 'weather' | 'incident'): CourierEvent =>
+    ({ type: 'complaint', at: 'Пн', kind: 'damage', excused });
 
-  it('неучтённая оценка не входит ни в балл, ни в среднее, ни в счётчик низких', () => {
-    const counted = run([...base, { type: 'rating', at: 'Пн', stars: 1 }]);
-    const excused = run([...base, { type: 'rating', at: 'Пн', stars: 1, excused: 'store_delay' }]);
-    expect(counted.weekPoints).toBe(12 + 9 - 6);
-    expect(excused.weekPoints).toBe(12 + 9);
-    expect(counted.rating).toBe(4);
-    expect(excused.rating).toBe(5);
-    expect(counted.counters.lowRatings).toBe(1);
-    expect(excused.counters.lowRatings).toBe(0);
+  it('неучтённая жалоба не входит ни в балл, ни в счётчики', () => {
+    const counted = run([...base, complaint()]);
+    const excused = run([...base, complaint('weather')]);
+    expect(counted.weekPoints).toBe(12 + 6 - 5);
+    expect(excused.weekPoints).toBe(12 + 6);
+    expect(counted.counters.damageComplaints).toBe(1);
+    expect(excused.counters.damageComplaints).toBe(0);
     expect(excused.counters.excused).toBe(1);
+    expect(excused.fixes).toHaveLength(0);
   });
 
-  it('неучтённая жалоба не сбрасывает знак и не считается жалобой', () => {
-    const events: CourierEvent[] = [
-      ...Array.from({ length: 5 }, () => ({ type: 'delivery', at: 'Пн', clean: true }) as CourierEvent),
-      { type: 'complaint', at: 'Пн', kind: 'damage', excused: 'incident' },
-    ];
-    const s = run(events, { badgesBefore: { care: 40 } });
-    expect(s.badges.find((b) => b.id === 'care')!.done).toBe(45);
-    expect(s.badges.find((b) => b.id === 'care')!.wasReset).toBe(false);
-    expect(s.counters.damageComplaints).toBe(0);
-    expect(s.fixes).toHaveLength(0);
+  it('неучтённая жалоба не занимает место в окне знака', () => {
+    const events: CourierEvent[] = [...many(5, () => delivery()), complaint('incident')];
+    const care = run(events, { badgesBefore: { care: 40 } }).badges.find((b) => b.id === 'care')!;
+    expect(care.done).toBe(45);
+    expect(care.misses).toBe(0);
   });
 
-  it('неучтённый пропуск слота не считается пропуском — и доступ остаётся открытым', () => {
-    const good: CourierEvent[] = [
-      ...Array.from({ length: 5 }, (_, i) => ({ type: 'shift_closed', at: String(i), clean: true }) as CourierEvent),
-      ...Array.from({ length: 5 }, (_, i) => ({ type: 'slot_attended', at: String(i) }) as CourierEvent),
-      { type: 'slot_missed', at: '5', warnedAhead: false, excused: 'weather' },
-      { type: 'slot_missed', at: '6', warnedAhead: false, excused: 'weather' },
-    ];
-    const s = run(good, { shiftsBefore: 67 });
-    expect(s.counters.missedSlots).toBe(0);
+  it('неучтённая неявка не идёт в надёжность — и окно остаётся открытым', () => {
+    const before = { slotsBefore: { booked: 15, kept: 15 } };
+    const miss = (excused?: 'company'): CourierEvent => ({ type: 'slot_missed', at: 'Вт', warnedAhead: false, excused });
+    expect(run([miss(), miss(), miss()], before).access.state).toBe('paused');
+    const s = run([miss('company'), miss('company'), miss('company')], before);
     expect(s.access.state).toBe('open');
+    expect(s.access.booked).toBe(15);
+    expect(s.counters.missedSlots).toBe(0);
+  });
+
+  it('неучтённая оценка уступает место следующей худшей', () => {
+    const events: CourierEvent[] = [
+      ...base,
+      { type: 'rating', at: 'Пн', stars: 1, excused: 'store_delay' },
+      { type: 'rating', at: 'Пн', stars: 2 },
+    ];
+    expect(forgivenRating(events, RULES)).toBe(5);
+    expect(run(events).weekPoints).toBe(12 + 6);
   });
 
   it('в ленте событие остаётся — с причиной и зачёркнутой ценой', () => {
-    const s = run([...base, { type: 'complaint', at: 'Пн', kind: 'damage', excused: 'weather' }]);
+    const s = run([...base, complaint('weather')]);
     const row = s.feed.find((f) => f.kind === 'excused')!;
     expect(row.text).toBe('Жалоба на повреждение');
     expect(row.detail).toContain('Не учтено');
@@ -439,13 +595,15 @@ describe('не по моей вине', () => {
     expect(row.delta).toBe(-5);
   });
 
-  it('у каждой причины есть подпись и способ подтверждения', () => {
+  it('у каждой причины есть подпись и способ подтверждения; болезнь — без справки', () => {
     for (const x of RULES.excuses) {
       expect(x.label.length).toBeGreaterThan(3);
       expect(x.proof.length).toBeGreaterThan(3);
     }
-    expect(RULES.excuses.some((x) => x.auto)).toBe(true);
     expect(RULES.excuses.some((x) => !x.auto)).toBe(true);
+    const health = RULES.excuses.find((x) => x.id === 'health')!;
+    expect(health.auto).toBe(true);
+    expect(health.proof).toContain('без справки');
   });
 });
 
@@ -465,7 +623,7 @@ describe('спасибо и комплименты', () => {
       { type: 'rating', at: 'Пн', stars: 5, compliment: 'careful' },
       { type: 'rating', at: 'Пн', stars: 5 },
     ]);
-    expect(s.weekPoints).toBe(6);
+    expect(s.weekPoints).toBe(4);
     expect(s.feed.filter((f) => f.kind === 'kudos')).toHaveLength(1);
     expect(s.praise).toEqual([{ id: 'careful', label: 'Аккуратно с продуктами', count: 1 }]);
   });
@@ -473,40 +631,33 @@ describe('спасибо и комплименты', () => {
   it('среди комплиментов нет «быстро»', () => {
     expect(RULES.compliments.some((c) => /быстр/i.test(c.label))).toBe(false);
   });
-
-  it('неучтённая оценка комплимент тоже не даёт', () => {
-    const s = run([{ type: 'rating', at: 'Пн', stars: 5, compliment: 'polite', excused: 'other' }]);
-    expect(s.praise).toEqual([]);
-  });
 });
 
 describe('нагрузка', () => {
-  const shift = (at: string, hours?: number): CourierEvent => ({ type: 'shift_closed', at, clean: true, hours });
-
   it('часы складываются, а смена без указания часов берёт длину из правил', () => {
-    const s = run([shift('Пн', 9), shift('Вт')]);
+    const s = run([shiftOf('Пн', 9), shiftOf('Вт')]);
     expect(s.load.hours).toBe(9 + RULES.load.shiftHours);
     expect(s.load.maxHours).toBe(60);
   });
 
   it('дни подряд считаются по календарю: Пн, Ср, Пт — это не серия', () => {
-    expect(run([shift('Пн'), shift('Вт'), shift('Ср')]).load.daysInRow).toBe(3);
-    expect(run([shift('Пн'), shift('Ср'), shift('Пт')]).load.daysInRow).toBe(1);
+    expect(run([shiftOf('Пн'), shiftOf('Вт'), shiftOf('Ср')]).load.daysInRow).toBe(3);
+    expect(run([shiftOf('Пн'), shiftOf('Ср'), shiftOf('Пт')]).load.daysInRow).toBe(1);
   });
 
   it('день с одним «слот освобождён заранее» серию обрывает', () => {
-    const s = run([shift('Пн'), shift('Вт'), { type: 'slot_missed', at: 'Ср', warnedAhead: true }]);
+    const s = run([shiftOf('Пн'), shiftOf('Вт'), { type: 'slot_missed', at: 'Ср', warnedAhead: true }]);
     expect(s.load.daysInRow).toBe(0);
   });
 
   it('серия через весь журнал продолжает накопленную до него', () => {
-    const s = run([shift('Чт'), shift('Пт')], { workedInRowBefore: 4 });
+    const s = run([shiftOf('Чт'), shiftOf('Пт')], { workedInRowBefore: 4 });
     expect(s.load.daysInRow).toBe(6);
     expect(s.load.rest).toBe(true);
   });
 
   it('подсказка про выходной — веха ленты, и она появляется ровно один раз', () => {
-    const s = run(['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => shift(d)));
+    const s = run(['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => shiftOf(d)));
     const rest = s.feed.filter((f) => f.kind === 'rest');
     expect(rest).toHaveLength(1);
     expect(rest[0].at).toBe('Сб');
@@ -520,26 +671,35 @@ describe('нагрузка', () => {
 });
 
 describe('неделя словами', () => {
-  it('называет смены, доставки и оценку', () => {
-    const s = evaluate(scenarioById('steady').events, RULES, scenarioById('steady').ctx);
+  it('называет смены, доставки, оценку и своё среднее', () => {
+    const s = scenario('steady');
     expect(s.summary).toContain('5 смен, 64 доставки, средняя оценка 4,97');
-    expect(s.summary).toContain('ранний выбор слотов открыт');
+    expect(s.summary).toContain('раннее окно бронирования открыто');
+    expect(s.summary).toContain('Твоё среднее за прошлые недели — 153');
   });
 
   it('в просевшей неделе перечисляет, что не так, и говорит про инцидент', () => {
-    const s = evaluate(scenarioById('dip').events, RULES, scenarioById('dip').ctx);
-    expect(s.summary).toContain('2 пропуска без предупреждения');
+    const s = scenario('dip');
+    expect(s.summary).toContain('2 неявки на слот');
     expect(s.summary).toContain('3 жалобы на упаковку');
-    expect(s.summary).toContain('Инцидент баллов не отнял');
+    expect(s.summary).toContain('раннее окно бронирования на паузе');
+    expect(s.summary).toContain('Инцидент баллов не отнял и знаков не обнулил');
   });
 
   it('новичку напоминает, что его ни с кем не сравнивают', () => {
-    const s = evaluate(scenarioById('rookie').events, RULES, scenarioById('rookie').ctx);
-    expect(s.summary).toContain('ни с кем не сравнивают');
+    expect(scenario('rookie').summary).toContain('ни с кем не сравнивают');
+  });
+
+  it('чужих цифр в сводке нет даже при включённой лиге', () => {
+    const sc = scenarioById('steady');
+    const s = evaluate(sc.events, RULES, { ...sc.ctx, leagueOptIn: true });
+    expect(s.league).not.toBeNull();
+    expect(/лиг|трет/i.test(s.summary)).toBe(false);
+    expect(s.summary).toBe(scenario('steady').summary);
   });
 
   it('упоминает неучтённые события', () => {
-    const s = run([{ type: 'shift_closed', at: 'Пн', clean: true }, { type: 'rating', at: 'Пн', stars: 1, excused: 'weather' }]);
+    const s = run([{ type: 'shift_closed', at: 'Пн', clean: true }, { type: 'complaint', at: 'Пн', kind: 'damage', excused: 'weather' }]);
     expect(s.summary).toContain('1 событие не учтено');
   });
 
@@ -549,13 +709,16 @@ describe('неделя словами', () => {
 });
 
 describe('правила как обязательство', () => {
-  it('у текущей версии есть дата и запись в истории изменений', () => {
+  it('у текущей версии есть дата, дата объявления и запись в истории изменений', () => {
     expect(RULES.since.length).toBeGreaterThan(0);
+    expect(RULES.announced.length).toBeGreaterThan(0);
+    expect(RULES.noticeDays).toBeGreaterThanOrEqual(15);
     expect(RULES.changes[0].version).toBe(RULES.version);
     for (const c of RULES.changes) expect(c.date.length).toBeGreaterThan(0);
   });
 
-  it('инцидент не попадает в «что подтянуть»', () => {
-    expect(run([{ type: 'incident', at: 'Пн' }]).fixes).toHaveLength(0);
+  it('на обращение отвечают в срок, который назван в правилах', () => {
+    expect(RULES.appeals.targetDays).toBeLessThanOrEqual(3);
+    expect(RULES.appeals.maxDays).toBeLessThanOrEqual(15);
   });
 });

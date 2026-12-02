@@ -22,28 +22,29 @@ export function summarize(core: Core, feed: FeedEntry[], nudges: Nudge[], rules:
   }
 
   const issues: string[] = [];
-  if (c.missedSlots > 0) issues.push(`${count(c.missedSlots, 'пропуск', 'пропуска', 'пропусков')} без предупреждения`);
+  if (c.missedSlots > 0) issues.push(`${count(c.missedSlots, 'неявка', 'неявки', 'неявок')} на слот`);
   if (c.damageComplaints > 0) issues.push(`${count(c.damageComplaints, 'жалоба', 'жалобы', 'жалоб')} на упаковку`);
   if (c.lowRatings >= 2) issues.push(`${count(c.lowRatings, 'оценка', 'оценки', 'оценок')} ниже четырёх`);
 
-  const accessPhrase = core.isRookie
-    ? 'первые две недели тебя ни с кем не сравнивают'
+  const windowPhrase = core.access.reason === 'newcomer'
+    ? `первые ${rules.rookieShifts} смен тебя ни с кем не сравнивают`
     : core.access.state === 'open'
-      ? 'ранний выбор слотов открыт'
-      : core.access.state === 'warn'
-        ? 'ранний выбор слотов пока сохранён'
-        : core.access.reasons.length > 0
-          ? 'ранний выбор слотов приостановлен'
-          : `ранний выбор откроется с уровня «${rules.levels[rules.levels.findIndex((l) => l.id === rules.access.fromLevel)].name}»`;
+      ? 'раннее окно бронирования открыто'
+      : 'раннее окно бронирования на паузе';
 
   parts.push(issues.length > 0
-    ? `${cap(issues.join(', '))} — балл недели ${core.weekPoints}, ${accessPhrase}.`
-    : `Балл недели ${core.weekPoints}, ${accessPhrase}.`);
+    ? `${cap(issues.join(', '))} — балл недели ${core.weekPoints}, ${windowPhrase}.`
+    : `Балл недели ${core.weekPoints}, ${windowPhrase}.`);
+
+  // Сравнение только с собой: чужих цифр в сводке нет
+  if (core.self.average !== null && !core.isRookie) {
+    parts.push(`Твоё среднее за прошлые недели — ${core.self.average}.`);
+  }
 
   if (c.excused > 0) {
     parts.push(`${cap(count(c.excused, 'событие не учтено', 'события не учтены', 'событий не учтены'))}: подтверждено, что не по твоей вине.`);
   }
-  if (c.incidents > 0) parts.push('Инцидент баллов не отнял.');
+  if (c.incidents > 0) parts.push('Инцидент баллов не отнял и знаков не обнулил.');
 
   // Вехи — в хронологическом порядке, лента хранит их новыми сверху
   const wins = [...feed].reverse().flatMap((f) => {
@@ -62,7 +63,7 @@ export function summarize(core: Core, feed: FeedEntry[], nudges: Nudge[], rules:
   }
 
   if (core.load.rest) {
-    parts.push(`${count(core.load.daysInRow, 'день', 'дня', 'дней')} подряд — возьми выходной, балл за это не снижается.`);
+    parts.push(`${count(core.load.daysInRow, 'день', 'дня', 'дней')} подряд — возьми выходной: отказ от завтрашнего слота сегодня бесплатен.`);
   }
 
   return parts.join(' ');
