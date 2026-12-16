@@ -196,7 +196,7 @@ function panel(state: AppState): string {
       + `<b>${t.label}</b><span>${esc(t.sub)}</span></button>`).join('')
     + `<button class="panel__close" type="button" data-dock-close aria-label="Свернуть панель">${icon('down', 2.2)}</button>`
     + '</div>'
-    + `<div class="panel__body" id="ppanel" role="tabpanel" aria-labelledby="ptab-${state.panel}" data-keep="panel:${state.panel}">`
+    + `<div class="panel__body" id="ppanel" role="tabpanel" tabindex="-1" aria-labelledby="ptab-${state.panel}" data-keep="panel:${state.panel}">`
     + (state.panel === 'events' ? eventsTab(state) : tourTab(state))
     + '</div></aside>';
 }
@@ -250,6 +250,8 @@ export function settle(root: HTMLElement, sameScreen: boolean): void {
   if (!scope || !el) return;
   el.classList.add('is-lit');
   el.style.animationDelay = `${-Math.round(age)}ms`;
+  // Анимация гаснет сама; рамку для тех, у кого анимации выключены, нужно снять
+  window.setTimeout(() => el.classList.remove('is-lit'), LIT_MS - age);
   if (lit.placed) return;
   lit.placed = true;
   const y = scope.scrollTop + el.getBoundingClientRect().top - scope.getBoundingClientRect().top - 12;

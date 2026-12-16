@@ -177,7 +177,9 @@ function paint(state: AppState): void {
     (opener ?? mount.querySelector<HTMLElement>('.tab[aria-current="page"]'))?.focus({ preventScroll: true });
     last.opener = null;
   } else if (again) {
-    again.focus({ preventScroll: true });
+    // Кнопка, которая после нажатия выключилась, фокус не примет: он остаётся в её панели
+    const off = again instanceof HTMLButtonElement && again.disabled;
+    (off ? again.closest<HTMLElement>('.panel__body') ?? again : again).focus({ preventScroll: true });
   }
 
   last = { screen, sheet, opener: last.opener };

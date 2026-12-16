@@ -773,6 +773,7 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
 .panel__close{display:none;flex:none;width:48px;min-height:48px;border-radius:14px;place-items:center;color:var(--ink-2)}
 .panel__close svg{width:20px;height:20px}
 .panel__body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:14px 16px 16px;scrollbar-width:thin}
+.panel__body:focus{outline:none}
 .panel__lead{font-size:14px;color:var(--ink-2);line-height:1.45}
 
 /* ── Что посмотреть ── */
