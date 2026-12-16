@@ -9,6 +9,7 @@ import {
   type AppState, type DayOutcome, type ExitStatus, type ReminderKind, type ScreenId, type TodayInput,
 } from '../state/store';
 import { esc } from './components';
+import { announce } from './live';
 
 /**
  * Симулятор: вкладка «События» панели показа. Кнопки трёх родов: события
@@ -408,8 +409,8 @@ export function eventsTab(s: AppState = getState()): string {
       ? `<button class="evs__show" type="button" data-show-screen="${esc(last.place.screen)}" data-show-card="${esc(last.place.card)}">Показать в телефоне</button>`
       : '')
     + (last
-      ? `<p class="evs__text" role="status" aria-live="polite"><b>${esc(last.label)}.</b> ${esc(last.text)}</p>`
-      : '<p class="evs__text evs__text--empty" role="status" aria-live="polite">Нажмите событие. Оно попадёт в неделю курьера, и цифры в телефоне пересчитаются.</p>')
+      ? `<p class="evs__text"><b>${esc(last.label)}.</b> ${esc(last.text)}</p>`
+      : '<p class="evs__text evs__text--empty">Нажмите событие. Оно попадёт в неделю курьера, и цифры в телефоне пересчитаются.</p>')
     + '</div>'
     + `<ul class="evs__stats">${stats.map(([k, v]) => `<li><span>${esc(k)}</span><b class="num">${esc(v)}</b></li>`).join('')}</ul>`
     + simGroups(s).map((g) => '<section class="evs__group">'
@@ -434,8 +435,10 @@ export function bindSimulator(root: HTMLElement): void {
     if (!btn) return;
 
     const sim = btn.dataset.sim;
-    if (sim === 'undo') { undoSim(); return; }
-    if (sim === 'reset') { resetSim(); return; }
-    if (btn.dataset.ev) pressSim(btn.dataset.ev);
+    if (sim === 'reset') { resetSim(); announce('Сценарий сброшен.'); return; }
+    const done = sim === 'undo' ? undoSim() : btn.dataset.ev ? pressSim(btn.dataset.ev) : false;
+    // Строка «что изменилось» пересобирается вместе с панелью, поэтому скринридеру её читает постоянная область
+    const said = done ? simNote() : null;
+    if (said) announce(`${said.label}. ${said.text}`);
   });
 }

@@ -367,15 +367,15 @@ export function firstShifts(o: { done: number; total: number; marks: Milestone[]
     + '<div class="track__marks" role="tablist" aria-label="Отметки первых смен">'
     + o.marks.map((m, i) => {
       const passed = o.done >= m.at;
-      return `<button class="track__m${passed ? ' is-done' : ''}" type="button" role="tab" data-mark="${i}" `
-        + `aria-selected="${i === o.open}" aria-controls="track-box" `
+      return `<button class="track__m${passed ? ' is-done' : ''}" type="button" role="tab" id="mark-${i}" data-mark="${i}" `
+        + `aria-selected="${i === o.open}" aria-controls="track-box"${i === o.open ? '' : ' tabindex="-1"'} `
         + `aria-label="${m.at}-я смена${passed ? ', пройдена' : ''}">`
         + `<span class="track__dot">${passed ? icon('check', 3.2) : ''}</span>`
         + `<span class="track__n num">${m.at}</span></button>`;
     }).join('')
     + '</div></div>'
     + (shown
-      ? `<div class="track__box" id="track-box" role="tabpanel"><b>${esc(shown.title)}</b> ${esc(shown.text)}</div>`
+      ? `<div class="track__box" id="track-box" role="tabpanel" aria-labelledby="mark-${o.marks.indexOf(shown)}"><b>${esc(shown.title)}</b> ${esc(shown.text)}</div>`
       : '')
     + '</section>';
 }
@@ -445,7 +445,8 @@ export function scales(rows: { what: string; term: string; gives: string }[]): s
 export function badges(label: string, items: BadgeState[], group: string, open: string | null): string {
   if (items.length === 0) return '';
   const shown = items.find((b) => `${group}:${b.id}` === open);
-  let how = '';
+  // Блок пояснения есть в разметке всегда: на него ссылается aria-controls каждого знака
+  let how = `<div class="badge__how" id="how-${esc(group)}" hidden></div>`;
   if (shown) {
     const tier = shown.tier && shown.earned
       ? ` Ступень ${shown.tier.reached} из ${shown.tier.of}.${shown.tier.next === null ? '' : ` До следующей: ${shown.tier.total} из ${shown.tier.next}.`}`
@@ -766,12 +767,12 @@ export function reminderBar(kind: ReminderKind, e: ExitView, hours: number, scre
   const text = kind === 'hours'
     ? `До выхода ${count(hours, 'час', 'часа', 'часов')}: сегодня, ${e.time}. Всё в силе?`
     : `Завтра выход: ${onDay(e.at)}, ${e.time}. Всё в силе?`;
-  return '<div class="remind" role="status" data-card="reminder">'
+  return '<section class="remind" aria-label="Напоминание о выходе" data-card="reminder">'
     + `<p class="remind__t">${icon('bell', 2)}<span class="num">${esc(text)}</span></p>`
     + '<div class="actions">'
     + (e.status === 'confirmed' ? '' : `<button class="btn btn--ok" type="button" data-exit-confirm="${esc(e.at)}">Подтверждаю</button>`)
     + `<button class="btn" type="button" data-screen="${esc(screen)}">К выходу</button>`
-    + '</div></div>';
+    + '</div></section>';
 }
 
 /**

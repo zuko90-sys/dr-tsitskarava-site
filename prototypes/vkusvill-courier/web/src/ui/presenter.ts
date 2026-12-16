@@ -193,10 +193,11 @@ function panel(state: AppState): string {
     { id: 'events', label: 'События', sub: 'оценка, жалоба, пропуск' },
   ];
   return '<aside class="panel" aria-label="Панель показа">'
-    + '<div class="panel__tabs" role="tablist" aria-label="Панель показа">'
+    + '<div class="panel__tabs"><div class="panel__list" role="tablist" aria-label="Панель показа">'
     + tabs.map((t) => `<button class="ptab" type="button" role="tab" id="ptab-${t.id}" data-panel="${t.id}" `
-      + `aria-selected="${t.id === state.panel}" aria-controls="ppanel">`
+      + `aria-selected="${t.id === state.panel}" aria-controls="ppanel"${t.id === state.panel ? '' : ' tabindex="-1"'}>`
       + `<b>${t.label}</b><span>${esc(t.sub)}</span></button>`).join('')
+    + '</div>'
     + `<button class="panel__close" type="button" data-dock-close aria-label="Свернуть панель">${icon('down', 2.2)}</button>`
     + '</div>'
     + `<div class="panel__body" id="ppanel" role="tabpanel" tabindex="-1" aria-labelledby="ptab-${state.panel}" data-keep="panel:${state.panel}">`

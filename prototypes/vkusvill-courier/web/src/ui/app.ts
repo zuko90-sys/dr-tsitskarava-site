@@ -10,6 +10,7 @@ import {
 import { esc } from './components';
 import { bindCurator } from './curator';
 import { icon } from './icons';
+import { announce, installLive, placeToast, toast } from './live';
 import { bindPresenter, collapsePanel, page, settle, type Host } from './presenter';
 import {
   SECTIONS, TABS, freshUi, headOf, inSection, nowLabel, renderReminder, renderScreen, renderSheet,
@@ -37,8 +38,18 @@ let paints = 0;
 let ui: Ui = freshUi();
 let uiFor = '';
 
+/** Элемент в фокусе: как найти его после перерисовки и куда встать, если его больше нет. */
+interface FocusKey {
+  key: string | null;
+  anchors: string[];
+}
+
 /** Что было на экране при прошлой отрисовке: от этого зависит, что сохранять. */
-let last: { screen: ScreenId | null; sheet: string | null; opener: string | null } = { screen: null, sheet: null, opener: null };
+let last: { screen: ScreenId | null; sheet: string | null; opener: FocusKey | null; reminder: string | null } = {
+  screen: null, sheet: null, opener: null, reminder: null,
+};
+
+const calm = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const isIos = (): boolean =>
   /iP(hone|ad|od)/.test(navigator.userAgent) && !(navigator as { standalone?: boolean }).standalone;
@@ -79,7 +90,6 @@ function phone(state: AppState): string {
     + `<div class="screen" id="panel"${section ? ` role="tabpanel" aria-labelledby="seg-${screen}"` : ''}>`
     + renderScreen(state, ui)
     + '</div></div>'
-    + '<p class="sr" role="status" aria-live="polite" id="announce"></p>'
 
     + '<nav class="tabbar" aria-label="Разделы приложения">'
     + TABS.map((t) => `<button class="tab" type="button" data-screen="${t.id}"${t.id === tab ? ' aria-current="page"' : ''}>`
@@ -92,12 +102,72 @@ function phone(state: AppState): string {
 /** Поля, текст которых живёт только в разметке: пояснение к заявке и причина отказа. */
 const DRAFTS = 'textarea[data-note], textarea[data-reply]';
 
-/** По чему найти тот же элемент после перерисовки: тег и его data-атрибуты. */
+/** По чему найти тот же элемент после перерисовки: тег и его data-атрибуты, а без них id. */
 function selectorOf(el: Element | null): string | null {
   if (!(el instanceof HTMLElement) || !mount.contains(el)) return null;
   const data = Object.entries(el.dataset)
     .map(([k, v]) => `[data-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${CSS.escape(v ?? '')}"]`).join('');
-  return data ? `${el.tagName.toLowerCase()}${data}` : null;
+  if (data) return `${el.tagName.toLowerCase()}${data}`;
+  return el.id ? `#${CSS.escape(el.id)}` : null;
+}
+
+/** Области, внутри которых фокус остаётся, когда его кнопка исчезла: шторка, экран, панель показа, страница роли. */
+const SCOPES = ['.sheet', '#panel', '.panel__body', 'main'];
+
+/** Запасные места для фокуса: карточка, в которой стоял элемент, и область вокруг неё. */
+function focusKey(el: Element | null): FocusKey {
+  const key = selectorOf(el);
+  if (!(el instanceof HTMLElement) || !mount.contains(el)) return { key, anchors: [] };
+  const anchors: string[] = [];
+  const card = el.parentElement?.closest<HTMLElement>('[data-card]');
+  if (card) anchors.push(`[data-card="${CSS.escape(card.dataset.card ?? '')}"]`);
+  const scope = SCOPES.find((q) => el.closest(q));
+  if (scope) anchors.push(scope);
+  return { key, anchors };
+}
+
+/** Одна и та же кнопка может стоять в разметке дважды (панель и карточка для телефона): нужна видимая. */
+const shown = (query: string): HTMLElement | null =>
+  [...mount.querySelectorAll<HTMLElement>(query)].find((el) => el.getClientRects().length > 0) ?? null;
+
+const isOff = (el: HTMLElement): boolean => el instanceof HTMLButtonElement && el.disabled;
+
+/**
+ * Вернуть фокус после перерисовки. Тот же элемент, если он остался. Если кнопка
+ * выключилась, соседняя включённая. Если её больше нет, карточка или область,
+ * где она стояла: следующий Tab продолжит с того же места.
+ */
+function refocus(at: FocusKey): boolean {
+  const same = at.key ? shown(at.key) : null;
+  if (same && !isOff(same)) { same.focus({ preventScroll: true }); return true; }
+  if (same?.parentElement) {
+    const row = [...same.parentElement.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el.tagName === same.tagName);
+    const from = row.indexOf(same);
+    const next = [...row.slice(from + 1), ...row.slice(0, from).reverse()].find((el) => !isOff(el));
+    if (next) { next.focus({ preventScroll: true }); return true; }
+  }
+  for (const query of at.anchors) {
+    const el = shown(query);
+    if (!el) continue;
+    // Карточка и область сами в обход по Tab не входят: фокус на них ставится только отсюда
+    if (!el.hasAttribute('tabindex')) el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
+}
+
+/** Прокрутить область так, чтобы элемент был виден целиком. Страница при этом не двигается. */
+function reveal(el: HTMLElement | null, scope: HTMLElement | null): void {
+  if (!el || !scope) return;
+  const box = scope.getBoundingClientRect();
+  const at = el.getBoundingClientRect();
+  const pad = 10;
+  const up = at.top - pad - box.top;
+  const down = at.bottom + pad - box.bottom;
+  // Элемент выше окна области: к его началу. Ниже: настолько, чтобы показать конец, но не увести начало
+  const delta = up < 0 ? up : down > 0 ? Math.min(down, up) : 0;
+  if (delta !== 0) scope.scrollBy({ top: delta, behavior: calm() ? 'auto' : 'smooth' });
 }
 
 /**
@@ -115,7 +185,7 @@ function paint(state: AppState): void {
   const sameSheet = sheet !== null && sheet === last.sheet;
   const scroll = sameScreen ? mount.querySelector('#viewport')?.scrollTop ?? 0 : 0;
   const sheetScroll = sameSheet ? mount.querySelector('.sheet__body')?.scrollTop ?? 0 : 0;
-  const focused = selectorOf(document.activeElement);
+  const focused = focusKey(document.activeElement);
   // Шторка открывается: запоминаем, откуда, чтобы вернуть туда фокус
   if (sheet !== null && last.sheet === null) last.opener = focused;
   // Прокрутка панелей слоя показа и недописанный текст в полях
@@ -152,8 +222,8 @@ function paint(state: AppState): void {
     requestAnimationFrame(() => requestAnimationFrame(() => {
       mount.querySelectorAll('.ring, .bar').forEach((el) => el.classList.add('is-drawn'));
     }));
-    const announce = mount.querySelector('#announce');
-    if (announce && screen) announce.textContent = screenName(screen);
+    // Название нового экрана для скринридера; при первой отрисовке страницы оно не нужно
+    if (screen && paints > 1) announce(screenName(screen));
   }
 
   const sheetEl = mount.querySelector<HTMLElement>('.sheet');
@@ -164,26 +234,30 @@ function paint(state: AppState): void {
     if (body) body.scrollTop = sheetScroll;
   }
 
+  // Пока открыта шторка, всё под ней выключено: ни мышью, ни клавишей Tab туда не попасть
+  mount.querySelectorAll<HTMLElement>('.app > :not(.sheet):not(.sheet-back)').forEach((el) => { el.inert = sheetEl !== null; });
+
   // Фокус идёт за шторкой: открылась — внутрь, закрылась — обратно на кнопку,
   // которая её открыла. В остальных случаях он остаётся на том же элементе.
-  // Одна и та же кнопка может стоять в разметке дважды (панель и карточка для телефона): нужна видимая
-  const again = focused
-    ? [...mount.querySelectorAll<HTMLElement>(focused)].find((el) => el.getClientRects().length > 0) ?? null
-    : null;
   if (sheetEl && !sameSheet) {
     sheetEl.focus({ preventScroll: true });
   } else if (!sheetEl && last.sheet !== null) {
-    const opener = last.opener ? mount.querySelector<HTMLElement>(last.opener) : null;
-    (opener ?? mount.querySelector<HTMLElement>('.tab[aria-current="page"]'))?.focus({ preventScroll: true });
+    if (!last.opener || !refocus(last.opener)) mount.querySelector<HTMLElement>('.tab[aria-current="page"]')?.focus({ preventScroll: true });
     last.opener = null;
-  } else if (again) {
-    // Кнопка, которая после нажатия выключилась, фокус не примет: он остаётся в её панели
-    const off = again instanceof HTMLButtonElement && again.disabled;
-    (off ? again.closest<HTMLElement>('.panel__body') ?? again : again).focus({ preventScroll: true });
+  } else {
+    refocus(focused);
   }
 
-  last = { screen, sheet, opener: last.opener };
+  // Новое напоминание о выходе объявляется: оно появляется без действия курьера
+  const reminder = state.role === 'courier' && state.reminder ? `${state.reminder.kind}:${state.reminder.exit.at}` : null;
+  if (reminder !== null && reminder !== last.reminder && paints > 1) {
+    const text = mount.querySelector('.remind__t')?.textContent ?? mount.querySelector('[data-card="next-exit"] .card__label')?.textContent;
+    if (text) announce(text);
+  }
+
+  last = { screen, sheet, opener: last.opener, reminder };
   settle(mount, sameScreen);
+  placeToast();
 }
 
 /** Действия слоя показа: после них страница перерисовывается один раз, даже если хранилище промолчало. */
@@ -194,19 +268,6 @@ const host: Host = {
     if (paints === before) paint(getState());
   },
 };
-
-/** Короткое сообщение поверх экрана приложения: что сейчас произошло. */
-function toast(msg: string): void {
-  const app = mount.querySelector('.app');
-  if (!app) return;
-  app.querySelector('.toast')?.remove();
-  const t = document.createElement('div');
-  t.className = 'toast';
-  t.setAttribute('role', 'status');
-  t.textContent = msg;
-  app.appendChild(t);
-  setTimeout(() => t.remove(), 3200);
-}
 
 /** Перейти к соседнему сегменту раздела «Мой прогресс». */
 function stepSection(delta: number): boolean {
@@ -253,7 +314,17 @@ export function start(root: HTMLElement): void {
       return;
     }
     const pick = target.closest<HTMLElement>('[data-pick]');
-    if (pick) { pickDispute(Number(pick.dataset.pick)); return; }
+    if (pick) {
+      const index = Number(pick.dataset.pick);
+      pickDispute(index);
+      // Событие раскрыто: список причин виден целиком, фокус на первой причине
+      if (getState().picked === index) {
+        const open = mount.querySelector<HTMLElement>('.dispute--open');
+        open?.querySelector<HTMLElement>('button.reason, textarea')?.focus({ preventScroll: true });
+        reveal(open, mount.querySelector<HTMLElement>('.sheet__body'));
+      }
+      return;
+    }
     const reason = target.closest<HTMLElement>('[data-reason]');
     if (reason?.dataset.reason) {
       const index = Number(reason.dataset.index);
@@ -318,7 +389,15 @@ export function start(root: HTMLElement): void {
     const toggle = target.closest<HTMLElement>('[data-ui]');
     if (toggle) {
       if (toggle.dataset.ui === 'summary') ui.summary = !ui.summary;
-      if (toggle.dataset.ui === 'feed') ui.feedAll = true;
+      if (toggle.dataset.ui === 'feed') {
+        // Кнопка «Вся неделя» после нажатия исчезает: фокус переходит на первый из открывшихся дней
+        const before = mount.querySelectorAll('#panel .feed').length;
+        ui.feedAll = true;
+        paint(getState());
+        const day = mount.querySelectorAll<HTMLElement>('#panel .feed')[before]?.closest<HTMLElement>('.card');
+        if (day) { day.tabIndex = -1; day.focus({ preventScroll: true }); }
+        return;
+      }
       paint(getState());
       return;
     }
@@ -328,7 +407,8 @@ export function start(root: HTMLElement): void {
     if (badge?.dataset.badge) {
       ui.badge = ui.badge === badge.dataset.badge ? null : badge.dataset.badge;
       paint(getState());
-      if (ui.badge) mount.querySelector('.badge__how')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      // Пояснение стоит под сеткой знаков и на телефоне оказывается ниже края экрана
+      if (ui.badge) reveal(mount.querySelector<HTMLElement>('.badge__how:not([hidden])'), mount.querySelector<HTMLElement>('#viewport'));
       return;
     }
 
@@ -348,11 +428,36 @@ export function start(root: HTMLElement): void {
       else collapsePanel();
       return;
     }
-    // Стрелки листают сегменты раздела, только когда фокус стоит на одном из них
     if (e.altKey || e.ctrlKey || e.metaKey) return;
-    if (!(e.target as HTMLElement | null)?.closest?.('.segs')) return;
-    if (e.key === 'ArrowRight' && stepSection(1)) e.preventDefault();
-    else if (e.key === 'ArrowLeft' && stepSection(-1)) e.preventDefault();
+    const at = document.activeElement as HTMLElement | null;
+
+    // Шторка удерживает фокус: Tab с последней кнопки ведёт на первую, Shift+Tab с первой — на последнюю
+    if (e.key === 'Tab') {
+      const sheet = mount.querySelector<HTMLElement>('.sheet');
+      if (!sheet || !at || !sheet.contains(at)) return;
+      const items = [...sheet.querySelectorAll<HTMLElement>('button, textarea, a[href]')]
+        .filter((el) => !el.hasAttribute('disabled') && el.getClientRects().length > 0);
+      const first = items[0];
+      const end = items[items.length - 1];
+      if (!first || !end) { e.preventDefault(); return; }
+      if (e.shiftKey && (at === first || at === sheet)) { end.focus(); e.preventDefault(); }
+      else if (!e.shiftKey && at === end) { first.focus(); e.preventDefault(); }
+      return;
+    }
+
+    // Стрелки, Home и End листают вкладки, когда фокус стоит на одной из них:
+    // сегменты раздела, отметки первых смен, вкладки панели показа
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (step === 0 && e.key !== 'Home' && e.key !== 'End') return;
+    const tab = at?.closest<HTMLElement>('[role="tab"]');
+    const tabs = tab ? [...(tab.closest('[role="tablist"]')?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])] : [];
+    if (!tab || tabs.length === 0) return;
+    const next = e.key === 'Home' ? tabs[0] : e.key === 'End' ? tabs[tabs.length - 1] : tabs[tabs.indexOf(tab) + step];
+    if (!next || next === tab) return;
+    e.preventDefault();
+    const key = selectorOf(next);
+    next.click();
+    if (key) shown(key)?.focus({ preventScroll: true });
   });
 
   // Свайп по области экрана листает сегменты раздела «Мой прогресс»
@@ -384,6 +489,7 @@ export function start(root: HTMLElement): void {
     paint(getState());
   });
 
+  installLive();
   subscribe(paint);
   paint(getState());
 }
