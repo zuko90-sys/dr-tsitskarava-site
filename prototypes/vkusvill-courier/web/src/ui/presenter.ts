@@ -125,7 +125,10 @@ function stepItem(s: Step, i: number, at: number | null): string {
     + (s.absent
       ? `<ul class="step__absent">${s.absent.map((a) => `<li><b>${esc(a.what)}</b> ${esc(a.why)} ${src}</li>`).join('')}</ul>`
       : '')
-    + (s.try ? `<p class="step__try"><b>Попробуйте.</b> ${esc(s.try)}</p>` : '')
+    + (s.try
+      ? `<p class="step__try"><b>Попробуйте.</b> ${esc(s.try)}`
+        + `${s.tryInEvents ? ' <button class="linkish" type="button" data-panel="events">Открыть «События»</button>' : ''}</p>`
+      : '')
     + '<div class="step__spots"><span class="step__cap">Показать:</span>'
     + s.spots.map((x, j) => `<button class="spot" type="button" data-spot="${i}:${j}"`
       + `${j === spotAt ? ' aria-current="true"' : ''}>${esc(x.label)}</button>`).join('')
