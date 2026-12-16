@@ -1104,9 +1104,11 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
 
 /* Между телефоном и ноутбуком: панели тесно, заголовки и таблицы короче */
 @media (min-width:720px) and (max-width:919px){
+  .page{padding-left:14px;padding-right:14px}
   .top__title{font-size:20px}
-  .stage__row{gap:16px}
-  .phone{width:344px}
+  .stage__row{gap:14px}
+  /* Экран приложения остаётся шириной 360 px: уже него экраны не проверялись */
+  .phone{width:382px}
   .roles__cap{display:none}
   .pilot__groups{grid-template-columns:1fr 1fr}
   .map{grid-template-columns:1fr}
