@@ -1,9 +1,7 @@
-/* Токены и компоненты перенесены из статического прототипа app.html:
-   палитра там уже проверена на контраст (все текстовые пары >= 4.5:1).
-   Ниже по файлу — только то, чего в статике не было: симулятор и лента. */
-/* ─────────────────────────────  ТОКЕНЫ  ─────────────────────────────
-   Светлая палитра проверена на контраст: все текстовые пары ≥ 4.5:1.
-   Курьер смотрит в телефон на улице, в солнце — запас здесь не роскошь. */
+/* Стили прототипа: токены, рамка телефона, экран приложения, шторки, симулятор.
+   ─────────────────────────────  ТОКЕНЫ  ─────────────────────────────
+   Текст на экране приложения набран парами с контрастом не ниже 4,5:1 в обеих темах.
+   Белый на --green до этого не дотягивает, поэтому заливка кнопок и отметок — --green-deep. */
 :root{
   --green:#2DBE64;
   --green-deep:#0E6B36;
@@ -118,8 +116,7 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
   .deck{width:100%;gap:0}
   .phone{width:100%;border:0;border-radius:0;padding:0;box-shadow:none;flex:1;min-height:0;display:flex}
   .app{height:auto;flex:1;min-height:0;border-radius:0;width:100%}
-  .stamp{width:100%;justify-content:center;border-radius:0;padding:6px 12px;font-size:10.5px}
-  .stamp__more{display:none}
+  .stamp{width:100%;justify-content:center;border-radius:0;padding:6px 12px;font-size:11px}
   .profiles{
     width:100%;border-radius:0;border-width:0 0 1px;padding:5px 8px;
     justify-content:center;gap:4px;background:var(--surface);
@@ -285,6 +282,7 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .stat-list--more{margin-top:12px;padding-top:10px;border-top:1px solid var(--line-soft)}
 .stat{display:flex;align-items:baseline;gap:8px;font-size:14px}
 .stat__k{color:var(--ink-2);min-width:0}
+.stat__k--solid{white-space:nowrap;flex:none}
 .stat__line{flex:1;min-width:12px;border-bottom:1px dotted var(--line);transform:translateY(-3px)}
 .stat__v{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .stat__v--good{color:var(--green-deep)}

@@ -93,8 +93,7 @@ function shell(state: AppState): string {
   const curator = state.role === 'curator';
 
   return '<div class="deck">'
-    + '<p class="stamp">Концепт · не официальный продукт ВкусВилл'
-    + '<span class="stamp__more"> · данные вымышлены</span></p>'
+    + '<p class="stamp"><span>Концепт · не официальный продукт ВкусВилл · данные вымышлены</span></p>'
     + '<div class="deck__row">'
     + '<div class="profiles" role="group" aria-label="Сценарий недели">'
     + SCENARIOS.map((s) => `<button class="profile" type="button" data-scenario="${s.id}" `

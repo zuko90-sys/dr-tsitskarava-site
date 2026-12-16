@@ -727,7 +727,8 @@ export function exitCard(o: {
   exit: ExitView | null; others: ExitView[]; remind: ReminderKind | null; hours: number; category: Category;
 }): string {
   const list = o.others.length === 0 ? '' : '<ul class="stat-list stat-list--more" aria-label="Другие выходы этой недели">'
-    + o.others.map((e) => `<li class="stat"><span class="stat__k num">${esc(dayName(e.at))}, ${esc(e.time)}</span>`
+    // День коротко («Вс»): с полным названием строка не помещается рядом с длинным состоянием
+    + o.others.map((e) => `<li class="stat"><span class="stat__k stat__k--solid num">${esc(e.at)}, ${esc(e.time)}</span>`
       + `<span class="stat__line"></span><span class="stat__v">${esc(low(EXIT_STATE[e.status]))}</span></li>`).join('')
     + '</ul>';
 
