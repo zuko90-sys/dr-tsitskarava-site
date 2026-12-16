@@ -1834,11 +1834,22 @@ describe('симулятор: что изменилось', () => {
     expect(describePress('r5', before, before)).toBe('На экране ничего не изменилось');
   });
 
+  it('после нажатия симулятор называет экран и карточку, где видно изменение', () => {
+    press('r5');
+    expect(simNote()?.place).toEqual({ screen: 'week', card: 'score' });
+    press('kudos');
+    expect(simNote()?.place).toEqual({ screen: 'progress', card: 'praise' });
+    press('c-late');
+    expect(simNote()?.place).toEqual({ screen: 'feed', card: `feed-${st().day}` });
+    press('day-missed');
+    expect(simNote()?.place).toEqual({ screen: 'slots', card: 'reliability' });
+  });
+
   it('«Отменить последнее» в симуляторе называет, что отменено, и что вернулось', () => {
     expect(undoSim()).toBe(false);
     press('c-damage');
     expect(undoSim()).toBe(true);
-    expect(simNote()).toEqual({ label: 'Отменено', text: 'Жалоба на повреждение. Балл смены 89 → 96' });
+    expect(simNote()).toEqual({ label: 'Отменено', text: 'Жалоба на повреждение. Балл смены 89 → 96', place: null });
     press('day-missed');
     undoSim();
     expect(simNote()?.text).toBe(

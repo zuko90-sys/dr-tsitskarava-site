@@ -1,27 +1,27 @@
 import { RULES } from '../engine/rules';
 import { count } from '../engine/text';
 import type { ExcuseId } from '../engine/types';
-import { DECLINE_TEMPLATES } from '../state/appeals';
-import { SCENARIOS } from '../state/scenarios';
 import {
-  ackIncident, askCancelExit, askHandExit, batch, closeSheet, confirmAsk, confirmExit, contest, decideQueue,
-  dismissAsk, getState, openSheet, passLesson, pickDispute, setRole, setScenario, setScreen, subscribe,
+  ackIncident, askCancelExit, askHandExit, batch, closeSheet, confirmAsk, confirmExit, contest,
+  dismissAsk, getState, openSheet, passLesson, pickDispute, setScreen, subscribe,
   takeRest, toggleLeague, toggleSlot,
-  type AppState, type Role, type ScreenId, type SheetId,
+  type AppState, type ScreenId, type SheetId,
 } from '../state/store';
-import { curatorCard, esc } from './components';
+import { esc } from './components';
+import { bindCurator } from './curator';
 import { icon } from './icons';
+import { bindPresenter, collapsePanel, page, settle, type Host } from './presenter';
 import {
   SECTIONS, TABS, freshUi, headOf, inSection, nowLabel, renderReminder, renderScreen, renderSheet,
   screenName, sheetKey, tabOf, type Ui,
 } from './screens';
-import { bindSimulator, renderSimulator } from './simulator';
+import { bindSimulator } from './simulator';
 
-/** Роли, у которых уже есть свой экран. Страница руководителя появится вместе со слоем показа. */
-const ROLE_TABS: { id: Role; label: string }[] = [
-  { id: 'courier', label: 'Курьер' },
-  { id: 'curator', label: 'Куратор' },
-];
+/**
+ * Приложение: телефон курьера и общая перерисовка страницы. Всё, что вокруг
+ * телефона (шапка, роли, панель показа, страницы куратора и руководителя),
+ * собирает слой показа: presenter.ts.
+ */
 
 /** Chrome отдаёт это событие, когда страницу можно поставить на экран «Домой». */
 interface InstallPrompt extends Event {
@@ -30,8 +30,8 @@ interface InstallPrompt extends Event {
 
 let mount: HTMLElement;
 let installPrompt: InstallPrompt | null = null;
-/** Заявка, для которой куратор сейчас пишет причину отказа. */
-let declining: string | null = null;
+/** Сколько раз страница перерисована: по счётчику видно, вызвало ли действие перерисовку. */
+let paints = 0;
 
 /** Мелкое состояние экрана телефона. Сбрасывается вместе со сценарием. */
 let ui: Ui = freshUi();
@@ -89,36 +89,8 @@ function phone(state: AppState): string {
     + '</div></div>';
 }
 
-function shell(state: AppState): string {
-  const curator = state.role === 'curator';
-
-  return '<div class="deck">'
-    + '<p class="stamp"><span>Концепт · не официальный продукт ВкусВилл · данные вымышлены</span></p>'
-    + '<div class="deck__row">'
-    + '<div class="profiles" role="group" aria-label="Сценарий недели">'
-    + SCENARIOS.map((s) => `<button class="profile" type="button" data-scenario="${s.id}" `
-      + `aria-pressed="${s.id === state.scenarioId}">${s.label}</button>`).join('')
-    + '</div>'
-    + '<div class="profiles" role="group" aria-label="Кто смотрит">'
-    + ROLE_TABS.map((r) => `<button class="profile" type="button" data-role="${r.id}" `
-      + `aria-pressed="${curator ? r.id === 'curator' : r.id === 'courier'}">${r.label}</button>`).join('')
-    + '</div>'
-    + (installPrompt ? `<button class="install" type="button" data-install>${icon('download', 2)}Установить</button>` : '')
-    + '</div></div>'
-
-    + '<div class="stage">'
-    + (curator
-      ? `<div class="phone"><div class="app"><div class="viewport viewport--solo"><div class="screen">${curatorCard(state.queue, state.appealStats, declining)}</div></div></div></div>`
-      : phone(state))
-    + renderSimulator()
-    + '</div>'
-
-    + '<p class="hint">Слева приложение, справа симулятор событий. '
-    + 'Все цифры на экране движок правил считает из журнала: '
-    + 'нажмите любое событие, и они пересчитаются. На знаки в «Прогрессе» можно нажать.'
-    + (isIos() ? ' На iPhone страницу можно поставить на экран «Домой»: Поделиться → «На экран „Домой“».' : '')
-    + '</p>';
-}
+/** Поля, текст которых живёт только в разметке: пояснение к заявке и причина отказа. */
+const DRAFTS = 'textarea[data-note], textarea[data-reply]';
 
 /** По чему найти тот же элемент после перерисовки: тег и его data-атрибуты. */
 function selectorOf(el: Element | null): string | null {
@@ -134,6 +106,7 @@ function selectorOf(el: Element | null): string | null {
  * а кольцо и полосы рисуются с нуля только при смене экрана.
  */
 function paint(state: AppState): void {
+  paints++;
   if (uiFor !== state.scenarioId) { ui = freshUi(); uiFor = state.scenarioId; }
 
   const screen = state.role === 'courier' ? state.screen : null;
@@ -145,8 +118,28 @@ function paint(state: AppState): void {
   const focused = selectorOf(document.activeElement);
   // Шторка открывается: запоминаем, откуда, чтобы вернуть туда фокус
   if (sheet !== null && last.sheet === null) last.opener = focused;
+  // Прокрутка панелей слоя показа и недописанный текст в полях
+  const kept = new Map<string, number>();
+  mount.querySelectorAll<HTMLElement>('[data-keep]').forEach((el) => kept.set(el.dataset.keep ?? '', el.scrollTop));
+  const drafts = new Map<string, string>();
+  mount.querySelectorAll<HTMLTextAreaElement>(DRAFTS).forEach((el) => {
+    const key = selectorOf(el);
+    if (key && el.value) drafts.set(key, el.value);
+  });
 
-  mount.innerHTML = shell(state);
+  mount.innerHTML = page(state, state.role === 'courier' ? phone(state) : '', {
+    install: installPrompt !== null,
+    ios: isIos(),
+  });
+
+  mount.querySelectorAll<HTMLElement>('[data-keep]').forEach((el) => {
+    const top = kept.get(el.dataset.keep ?? '');
+    if (top) el.scrollTop = top;
+  });
+  drafts.forEach((value, key) => {
+    const field = mount.querySelector<HTMLTextAreaElement>(key);
+    if (field) field.value = value;
+  });
 
   const panel = mount.querySelector<HTMLElement>('#panel');
   const viewport = mount.querySelector<HTMLElement>('#viewport');
@@ -173,7 +166,10 @@ function paint(state: AppState): void {
 
   // Фокус идёт за шторкой: открылась — внутрь, закрылась — обратно на кнопку,
   // которая её открыла. В остальных случаях он остаётся на том же элементе.
-  const again = focused ? mount.querySelector<HTMLElement>(focused) : null;
+  // Одна и та же кнопка может стоять в разметке дважды (панель и карточка для телефона): нужна видимая
+  const again = focused
+    ? [...mount.querySelectorAll<HTMLElement>(focused)].find((el) => el.getClientRects().length > 0) ?? null
+    : null;
   if (sheetEl && !sameSheet) {
     sheetEl.focus({ preventScroll: true });
   } else if (!sheetEl && last.sheet !== null) {
@@ -185,7 +181,17 @@ function paint(state: AppState): void {
   }
 
   last = { screen, sheet, opener: last.opener };
+  settle(mount, sameScreen);
 }
+
+/** Действия слоя показа: после них страница перерисовывается один раз, даже если хранилище промолчало. */
+const host: Host = {
+  act(fn) {
+    const before = paints;
+    batch(fn);
+    if (paints === before) paint(getState());
+  },
+};
 
 /** Короткое сообщение поверх экрана приложения: что сейчас произошло. */
 function toast(msg: string): void {
@@ -257,28 +263,6 @@ export function start(root: HTMLElement): void {
       return;
     }
 
-    // Действия куратора
-    const role = target.closest<HTMLElement>('[data-role]');
-    if (role?.dataset.role) { declining = null; setRole(role.dataset.role as Role); return; }
-    const approve = target.closest<HTMLElement>('[data-approve]');
-    if (approve?.dataset.approve) { decideQueue(approve.dataset.approve, true); return; }
-    const declineOpen = target.closest<HTMLElement>('[data-decline-open]');
-    if (declineOpen) { declining = declineOpen.dataset.declineOpen || null; paint(getState()); return; }
-    const template = target.closest<HTMLElement>('[data-template]');
-    if (template) {
-      const field = root.querySelector<HTMLTextAreaElement>(`[data-reply="${template.dataset.for}"]`);
-      if (field) field.value = DECLINE_TEMPLATES[Number(template.dataset.template)] ?? '';
-      return;
-    }
-    const declineSend = target.closest<HTMLElement>('[data-decline-send]');
-    if (declineSend?.dataset.declineSend) {
-      const id = declineSend.dataset.declineSend;
-      const reply = root.querySelector<HTMLTextAreaElement>(`[data-reply="${id}"]`)?.value ?? '';
-      if (decideQueue(id, false, reply)) declining = null;
-      else toast('Отказ бывает только с письменной причиной.');
-      return;
-    }
-
     // Выходы этой недели: подтвердить сразу, передать и отменить — после вопроса
     const exitConfirm = target.closest<HTMLElement>('[data-exit-confirm]');
     if (exitConfirm?.dataset.exitConfirm) {
@@ -347,16 +331,21 @@ export function start(root: HTMLElement): void {
     }
 
     const go = target.closest<HTMLElement>('[data-screen]');
-    if (go?.dataset.screen) { setScreen(go.dataset.screen as ScreenId); return; }
-
-    const scenario = target.closest<HTMLElement>('[data-scenario]');
-    if (scenario?.dataset.scenario) { setScenario(scenario.dataset.scenario); }
+    if (go?.dataset.screen) setScreen(go.dataset.screen as ScreenId);
   });
 
+  bindPresenter(root, host);
+  bindCurator(root, host);
   bindSimulator(root);
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closeTop(); return; }
+    if (e.key === 'Escape') {
+      // Сначала закрывается то, что открыто в приложении, и только потом панель показа
+      const s = getState();
+      if (s.ask !== null || s.sheet !== null) closeTop();
+      else collapsePanel();
+      return;
+    }
     // Стрелки листают сегменты раздела, только когда фокус стоит на одном из них
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (!(e.target as HTMLElement | null)?.closest?.('.segs')) return;

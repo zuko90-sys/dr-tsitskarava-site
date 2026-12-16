@@ -6,8 +6,8 @@ import type {
   DisputeKind, ExcuseId, Praise, ShiftScore, StoreGoal, Third,
 } from '../engine/types';
 import {
-  DECLINE_TEMPLATES, NOTE_MAX, excuseRule, excusesFor,
-  type Appeal, type AppealStats, type Disputable, type QueueItem,
+  NOTE_MAX, excuseRule, excusesFor,
+  type Appeal, type Disputable,
 } from '../state/appeals';
 import type { Ask, Category, ExitStatus, ExitView, IncidentView, ReminderKind, SlotView } from '../state/store';
 import { icon } from './icons';
@@ -831,8 +831,9 @@ function sheet(title: string, body: string, kind: string): string {
 
 const rule = (k: string, v: string): string =>
   `<div class="rules__row"><span>${esc(k)}</span><b class="num">${esc(v)}</b></div>`;
-const rulesBlock = (title: string, body: string): string =>
-  `<section class="rules"><h3 class="rules__h">${esc(title)}</h3>${body}</section>`;
+/** Блок правил. id нужен блоку, к которому ведёт шаг маршрута показа. */
+const rulesBlock = (title: string, body: string, id?: string): string =>
+  `<section class="rules"${mark(id)}><h3 class="rules__h">${esc(title)}</h3>${body}</section>`;
 const text = (t: string): string => `<p class="card__note">${esc(t)}</p>`;
 
 /** Условие знака с числами из правила. */
@@ -971,7 +972,7 @@ export function rulesSheet(category: Category): string {
         `Влияния балла, уровня, знаков и лиги на выходы, заказы и оплату.`,
         'Последствий за инцидент.',
         'Решений о блокировке без человека.'].map((t) => `<li>${esc(t)}</li>`).join('')
-      + '</ul>')
+      + '</ul>', 'rules-none')
 
     + rulesBlock(RULES.changesLabel, versions.map((v) => `<p class="rules__sub">Версия ${esc(v)} · объявлено за ${days(RULES.noticeDays)} до начала</p>`
       + '<ul class="rules__none">'
@@ -1128,58 +1129,4 @@ export function askSheet(o: { ask: Ask; exit: ExitView | null; slot: SlotView | 
     + (o.paused ? text('Раннее планирование на паузе: снова запланировать этот выход получится, когда выходы откроются всем.') : '')
     + text('В надёжности выходов это не учитывается.')
     + actions('Отказаться от выхода'), 'ask');
-}
-
-/* ─────────────────────────── КУРАТОР ─────────────────────────── */
-
-/**
- * Заявки магазина глазами куратора. Он может согласиться или отказать,
- * отказ бывает только с письменной причиной. declining — заявка, для которой
- * сейчас открыто поле причины отказа.
- */
-export function curatorCard(queue: QueueItem[], stats: AppealStats, declining: string | null): string {
-  const row = (q: QueueItem): string => {
-    const head = `<span class="dispute__body"><span class="dispute__t">${esc(q.who)}: ${esc(low(q.label))}</span>`
-      + `<span class="dispute__m">${esc(dayName(q.at))} · ${esc(q.reasonLabel)}</span></span>`
-      + (q.note ? `<span class="dispute__why">Пояснение курьера: «${esc(q.note)}»</span>` : '')
-      + (q.missed ? `<span class="dispute__why">Система не нашла ${esc(q.missed)}.</span>` : '');
-    if (q.status === 'approved') {
-      return `<div class="dispute dispute--done">${head}`
-        + `<span class="dispute__state dispute__state--ok">${icon('shield', 2)}Не по вине курьера</span></div>`;
-    }
-    if (q.status === 'declined') {
-      return `<div class="dispute dispute--filed">${head}`
-        + `<span class="dispute__state">${icon('x', 2)}Отказано</span>`
-        + `<span class="dispute__why">${esc(q.reply ?? '')}</span></div>`;
-    }
-    const wait = q.waitDays === 0 ? 'подана сегодня' : `ждёт ${count(q.waitDays, 'день', 'дня', 'дней')}`;
-    if (declining === q.id) {
-      return `<div class="dispute dispute--open">${head}`
-        + '<p class="dispute__ask">Причина отказа. Курьер увидит её целиком.</p>'
-        + `<textarea class="reason__note" rows="2" maxlength="${NOTE_MAX}" data-reply="${esc(q.id)}" aria-label="Причина отказа"></textarea>`
-        + '<div class="reasons">'
-        + DECLINE_TEMPLATES.map((t, i) => `<button class="reason" type="button" data-template="${i}" data-for="${esc(q.id)}">`
-          + `<span class="reason__p">${esc(t)}</span></button>`).join('')
-        + '</div>'
-        + `<button class="btn btn--warn" type="button" data-decline-send="${esc(q.id)}">Отказать</button>`
-        + '<button class="btn" type="button" data-decline-open="">Назад</button>'
-        + '</div>';
-    }
-    return `<div class="dispute dispute--filed">${head}`
-      + `<span class="dispute__state">${icon('clock', 2)}${esc(cap(wait))}</span>`
-      + `<button class="btn btn--ok" type="button" data-approve="${esc(q.id)}">Не по вине курьера</button>`
-      + `<button class="btn" type="button" data-decline-open="${esc(q.id)}">Отказать</button>`
-      + '</div>';
-  };
-
-  return '<section class="card"><p class="card__label">Куратор · пример</p>'
-    + '<h3 class="card__title">Заявки магазина</h3>'
-    + statList([
-      { k: 'Обращений за месяц', v: String(stats.month) },
-      { k: 'Решено в пользу курьера', v: String(stats.upheld) },
-      { k: 'Средний срок ответа, дней', v: stats.avgText },
-    ])
-    + `<p class="card__note">Цель ответа: ${count(RULES.appeals.targetDays, 'рабочий день', 'рабочих дня', 'рабочих дней')}, предел ${count(RULES.appeals.maxDays, 'день', 'дня', 'дней')}. Решение сразу видно курьеру.</p>`
-    + `<div class="sheet__list">${queue.map(row).join('')}</div>`
-    + '</section>';
 }

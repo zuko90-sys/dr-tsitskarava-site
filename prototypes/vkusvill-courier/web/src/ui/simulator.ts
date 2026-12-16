@@ -1,20 +1,20 @@
 import { DAY_NAMES, DAY_ORDER, onDay } from '../engine/days';
 import { pointRuleFor } from '../engine/engine';
 import { RULES } from '../engine/rules';
-import { cap, count, fmtHours, low } from '../engine/text';
+import { cap, count, fmtHalf, fmtHours, low } from '../engine/text';
 import type { CourierEvent } from '../engine/types';
 import { COURSE_LESSONS, ROOKIE_LESSONS } from '../state/scenarios';
 import {
   batch, can, colleagueTook, getState, nextDay, pushEvent, remind, resetScenario, undo, REMINDERS,
-  type AppState, type DayOutcome, type ExitStatus, type ReminderKind, type TodayInput,
+  type AppState, type DayOutcome, type ExitStatus, type ReminderKind, type ScreenId, type TodayInput,
 } from '../state/store';
 import { esc } from './components';
 
 /**
- * Симулятор: пульт ведущего показа. Здесь только состав кнопок и их логика.
- * Кнопки трёх родов: события сегодняшнего дня, итог следующего дня,
- * напоминания и передача выхода. После нажатия остаётся строка «что изменилось»,
- * собранная сравнением состояния до и после.
+ * Симулятор: вкладка «События» панели показа. Кнопки трёх родов: события
+ * сегодняшнего дня, итог следующего дня, напоминания и передача выхода.
+ * После нажатия остаётся строка «что изменилось», собранная сравнением
+ * состояния до и после, и адрес карточки, где это изменение видно.
  */
 
 /** Как называется экран с лентой в строке «что изменилось». */
@@ -163,15 +163,29 @@ interface Def {
   run: (s: AppState) => boolean;
   /** Что изменилось после нажатия: строка из сравнения состояния до и после. */
   describe: (before: AppState, after: AppState) => string;
+  /** Где в телефоне видно изменение: экран и карточка. */
+  where: (after: AppState) => Place;
 }
+
+/** Экран и карточка телефона, на которых видно, что изменила кнопка. */
+export interface Place {
+  screen: ScreenId;
+  /** Значение data-card. */
+  card: string;
+}
+
+const SCORE: Place = { screen: 'week', card: 'score' };
+const BADGES: Place = { screen: 'progress', card: 'badges-main' };
+const PRAISE: Place = { screen: 'progress', card: 'praise' };
+const NEXT_EXIT: Place = { screen: 'slots', card: 'next-exit' };
 
 function eventButton(
   id: string, label: string, hint: string, make: (s: AppState) => TodayInput | null,
-  opts: { minus?: boolean; quiet?: string; show?: (s: AppState) => boolean } = {},
+  opts: { minus?: boolean; quiet?: string; show?: (s: AppState) => boolean; where?: (after: AppState) => Place } = {},
 ): Def {
   return {
     id, group: 'today', label, hint,
-    minus: opts.minus, show: opts.show,
+    minus: opts.minus, show: opts.show, where: opts.where ?? (() => SCORE),
     enabled: (s) => {
       const input = make(s);
       return input !== null && can({ t: 'event', event: { ...input, at: s.day } as CourierEvent });
@@ -184,9 +198,9 @@ function eventButton(
   };
 }
 
-function dayButton(outcome: DayOutcome, label: string, hint: string, minus = false): Def {
+function dayButton(outcome: DayOutcome, label: string, hint: string, where: Place, minus = false): Def {
   return {
-    id: `day-${outcome}`, group: 'day', label, hint, minus,
+    id: `day-${outcome}`, group: 'day', label, hint, minus, where: () => where,
     enabled: () => can({ t: 'day', outcome }),
     run: () => nextDay(outcome),
     describe: (before, after) => line(changes(before, after)),
@@ -201,6 +215,7 @@ function remindButton(kind: ReminderKind): Def {
     id: `remind-${kind}`, group: 'exits',
     label: `Напоминание за ${aheadOf(REMINDERS[kind])}`,
     hint: kind === 'day' ? 'накануне выхода' : 'утро дня выхода',
+    where: () => NEXT_EXIT,
     enabled: () => can({ t: 'remind', kind }),
     run: () => remind(kind),
     describe: (before, after) => line(changes(before, after)),
@@ -221,31 +236,36 @@ function defs(): Def[] {
     eventButton('r1', 'Оценка 1', pointsOf(stars(1)), () => stars(1), { minus: true }),
     eventButton('c-damage', 'Жалоба на повреждение', 'замечание к смене', () => ({ type: 'complaint', kind: 'damage' }), { minus: true }),
     eventButton('c-other', 'Другая жалоба', 'замечание к смене', () => ({ type: 'complaint', kind: 'other' }), { minus: true }),
-    eventButton('c-late', 'Жалоба на опоздание', 'не учитывается', () => ({ type: 'complaint', kind: 'late' })),
+    eventButton('c-late', 'Жалоба на опоздание', 'не учитывается', () => ({ type: 'complaint', kind: 'late' }),
+      { where: (s) => ({ screen: 'feed', card: `feed-${s.day}` }) }),
     eventButton('delivery', 'Доставка', 'в балл не входит', () => ({ type: 'delivery' }), { quiet: 'Число доставок в балл не входит' }),
-    eventButton('helped', 'Помощь коллеге', NO_POINTS, () => ({ type: 'helped' })),
-    eventButton('mentored', 'Смена с новичком', NO_POINTS, () => ({ type: 'mentored' }), { show: (s) => !s.snapshot.isRookie }),
+    eventButton('helped', 'Помощь коллеге', NO_POINTS, () => ({ type: 'helped' }), { where: () => BADGES }),
+    eventButton('mentored', 'Смена с новичком', NO_POINTS, () => ({ type: 'mentored' }),
+      { show: (s) => !s.snapshot.isRookie, where: () => BADGES }),
     // Имя и слова идут по кругу с разным шагом, поэтому пары не повторяются
     eventButton('kudos', 'Спасибо от коллеги', NO_POINTS,
-      (s) => ({ type: 'kudos', from: turn(COLLEAGUES, n(s)), text: turn(THANKS, n(s)) }), { quiet: 'Спасибо баллов не даёт' }),
-    eventButton('client', 'Спасибо от клиента', NO_POINTS, () => ({ type: 'client_thanks' })),
+      (s) => ({ type: 'kudos', from: turn(COLLEAGUES, n(s)), text: turn(THANKS, n(s)) }),
+      { quiet: 'Спасибо баллов не даёт', where: () => PRAISE }),
+    eventButton('client', 'Спасибо от клиента', NO_POINTS, () => ({ type: 'client_thanks' }), { where: () => PRAISE }),
     eventButton('lesson', 'Урок пройден', NO_POINTS, (s) => {
       const topic = nextLesson(s);
       return topic === null ? null : { type: 'training', topic };
-    }, { quiet: 'Урок баллов не даёт' }),
-    eventButton('incident', 'Падение или ДТП', 'ни на что не влияет', () => ({ type: 'incident' })),
+    }, { quiet: 'Урок баллов не даёт', where: (s) => (s.snapshot.isRookie ? { screen: 'week', card: 'lessons' } : BADGES) }),
+    eventButton('incident', 'Падение или ДТП', 'ни на что не влияет', () => ({ type: 'incident' }),
+      { where: () => ({ screen: 'week', card: 'incident' }) }),
 
-    dayButton('clean', 'Смена без замечаний', 'выход отработан'),
-    dayButton('noted', 'Замечание магазина', 'выход отработан'),
-    dayButton('tare', 'Тара сдана не вся', 'выход отработан'),
-    dayButton('long', `Смена ${count(RULES.load.stopAfterHours, 'час', 'часа', 'часов')}`, 'длинный день'),
-    dayButton('missed', 'Выход пропущен', 'в надёжность', true),
-    dayButton('off', 'День без выхода', 'выхода нет'),
+    dayButton('clean', 'Смена без замечаний', 'выход отработан', SCORE),
+    dayButton('noted', 'Замечание магазина', 'выход отработан', SCORE),
+    dayButton('tare', 'Тара сдана не вся', 'выход отработан', SCORE),
+    dayButton('long', `Смена ${count(RULES.load.stopAfterHours, 'час', 'часа', 'часов')}`, 'длинный день', { screen: 'week', card: 'load' }),
+    dayButton('missed', 'Выход пропущен', 'в надёжность', { screen: 'slots', card: 'reliability' }, true),
+    dayButton('off', 'День без выхода', 'выхода нет', NEXT_EXIT),
 
     remindButton('day'),
     remindButton('hours'),
     {
       id: 'taken', group: 'exits', label: 'Коллега взял выход', hint: 'без пропуска',
+      where: () => NEXT_EXIT,
       enabled: () => can({ t: 'taken' }),
       run: () => colleagueTook(),
       describe: (before, after) => line(changes(before, after)),
@@ -320,24 +340,29 @@ export interface SimNote {
   label: string;
   /** Что изменилось. */
   text: string;
+  /** Где это видно в телефоне. null: показывать нечего. */
+  place: Place | null;
 }
 
 let note: (SimNote & { rev: number }) | null = null;
 
 /** Строка «что изменилось» после последнего нажатия. Пропадает, как только мир изменился чем-то ещё. */
 export function simNote(s: AppState = getState()): SimNote | null {
-  return note !== null && note.rev === s.rev ? { label: note.label, text: note.text } : null;
+  return note !== null && note.rev === s.rev ? { label: note.label, text: note.text, place: note.place } : null;
 }
 
 /** Выполнить действие и запомнить, что изменилось. Экран перерисуется один раз, уже со строкой. */
-function noted(label: string, run: () => boolean, describe: (before: AppState, after: AppState) => string): boolean {
+function noted(
+  label: string, run: () => boolean, describe: (before: AppState, after: AppState) => string,
+  where: (after: AppState) => Place | null,
+): boolean {
   let done = false;
   batch(() => {
     const before = getState();
     done = run();
     if (!done) return;
     const after = getState();
-    note = { rev: after.rev, label, text: describe(before, after) };
+    note = { rev: after.rev, label, text: describe(before, after), place: where(after) };
   });
   return done;
 }
@@ -346,13 +371,13 @@ function noted(label: string, run: () => boolean, describe: (before: AppState, a
 export function pressSim(id: string): boolean {
   const def = all().find((d) => d.id === id);
   if (!def) return false;
-  return noted(def.label, () => def.run(getState()), def.describe);
+  return noted(def.label, () => def.run(getState()), def.describe, def.where);
 }
 
 /** «Отменить последнее»: только действия показа, события сценария остаются. */
 export function undoSim(): boolean {
   const what = getState().undoLabel;
-  return noted('Отменено', () => undo(), (before, after) => `${cap(what ?? 'действие')}. ${line(changes(before, after))}`);
+  return noted('Отменено', () => undo(), (before, after) => `${cap(what ?? 'действие')}. ${line(changes(before, after))}`, () => null);
 }
 
 /** Вернуть сценарий к началу. */
@@ -363,34 +388,43 @@ export function resetSim(): void {
 
 /* ─────────────────────────── РАЗМЕТКА ─────────────────────────── */
 
-export function renderSimulator(): string {
-  const s = getState();
-  const a = s.snapshot.access;
+/**
+ * Вкладка «События». Сверху закреплена строка «что изменилось», под ней числа,
+ * которые чаще всего меняются, группы кнопок и внизу отмена и сброс.
+ */
+export function eventsTab(s: AppState = getState()): string {
   const last = simNote(s);
+  const load = s.snapshot.load;
+  const stats: [string, string][] = [
+    ['Балл смены', String(s.snapshot.shiftScore)],
+    ['Надёжность выходов', pct(s.snapshot.access.pct)],
+    ['Рабочих дней подряд', String(load.daysInRow)],
+    ['Часов за неделю', fmtHalf(load.hours)],
+  ];
 
-  return '<aside class="sim" aria-label="Симулятор событий">'
-    + '<h2>События</h2>'
-    + '<p class="sim__lead">Кнопки ниже подают события так, как их записала бы система. '
-    + 'Балл смены, знаки и надёжность выходов пересчитываются из журнала.</p>'
-    + '<p class="sim__lead" role="status" aria-live="polite">'
-    + (last ? `<b>${esc(last.label)}.</b> ${esc(last.text)}` : 'После нажатия здесь будет строка о том, что изменилось.')
-    + '</p>'
-    + simGroups(s).map((g) => `<div class="sim__group"><p class="sim__label">${esc(g.label)}</p>`
-      + `<p class="sim__lead">${esc(g.note)}</p><div class="sim__row">`
+  return '<div class="evs">'
+    + '<div class="evs__note" role="status" aria-live="polite">'
+    + '<p class="evs__cap">Что изменилось</p>'
+    + (last
+      ? `<p class="evs__text"><b>${esc(last.label)}.</b> ${esc(last.text)}</p>`
+        + (last.place
+          ? `<button class="evs__show" type="button" data-show-screen="${esc(last.place.screen)}" data-show-card="${esc(last.place.card)}">Показать в телефоне</button>`
+          : '')
+      : '<p class="evs__text evs__text--empty">Нажмите событие. Оно попадёт в неделю курьера, и цифры в телефоне пересчитаются.</p>')
+    + '</div>'
+    + `<ul class="evs__stats">${stats.map(([k, v]) => `<li><span>${esc(k)}</span><b class="num">${esc(v)}</b></li>`).join('')}</ul>`
+    + simGroups(s).map((g) => '<section class="evs__group">'
+      + `<h3 class="evs__label">${esc(g.label)}</h3>`
+      + `<p class="evs__lead">${esc(g.note)}</p><div class="evs__grid">`
       + g.buttons.map((b) => `<button class="ev${b.minus ? ' ev--minus' : ''}" type="button" `
-        + `data-ev="${esc(b.id)}"${b.enabled ? '' : ' disabled'}>${esc(b.label)} <b>${esc(b.hint)}</b></button>`).join('')
-      + '</div></div>').join('')
-    + '<div class="sim__stat"><span>Балл смены</span>'
-    + `<b class="num">${s.snapshot.shiftScore}</b></div>`
-    + '<div class="sim__stat"><span>Надёжность выходов</span>'
-    + `<b class="num">${pct(a.pct)}${a.state === 'paused' ? ' · раннее планирование на паузе' : ''}</b></div>`
-    + '<div class="sim__stat"><span>Рабочих дней подряд · часов за неделю</span>'
-    + `<b class="num">${s.snapshot.load.daysInRow} · ${s.snapshot.load.hours}</b></div>`
-    + '<div class="sim__foot">'
-    + `<button class="ev ev--ghost" type="button" data-sim="undo"${s.canUndo ? '' : ' disabled'}>`
-    + `${s.undoLabel ? `Отменить: ${esc(s.undoLabel)}` : 'Отменить последнее'}</button>`
-    + '<button class="ev ev--ghost" type="button" data-sim="reset">Сбросить сценарий</button>'
-    + '</div></aside>';
+        + `data-ev="${esc(b.id)}"${b.enabled ? '' : ' disabled'}><span class="ev__t">${esc(b.label)}</span>`
+        + `<span class="ev__h">${esc(b.hint)}</span></button>`).join('')
+      + '</div></section>').join('')
+    + '<div class="evs__foot">'
+    + `<button class="btn btn--stack" type="button" data-sim="undo"${s.canUndo ? '' : ' disabled'}>`
+    + `<span>Отменить последнее</span>${s.undoLabel ? `<span class="btn__s">${esc(s.undoLabel)}</span>` : ''}</button>`
+    + '<button class="btn" type="button" data-sim="reset">Сбросить сценарий</button>'
+    + '</div></div>';
 }
 
 /** Один делегированный обработчик: разметка симулятора пересобирается на каждый рендер. */
