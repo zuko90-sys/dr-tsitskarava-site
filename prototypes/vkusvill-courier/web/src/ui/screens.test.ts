@@ -8,7 +8,7 @@ import { DECLINE_TEMPLATES, disputable } from '../state/appeals';
 import { SCENARIOS, STORE, scenarioById } from '../state/scenarios';
 import {
   CATEGORIES, ROLES, SCREENS,
-  askCancelExit, askHandExit, contest, declineAppeal, getState, loadString, nextDay, openSheet, pickDispute, pickSlot,
+  approveAppeal, askCancelExit, askHandExit, contest, declineAppeal, getState, loadString, nextDay, openSheet, pickDispute, pickSlot,
   pushEvent, setCategory, setPanel, setRole, setScenario, setScreen, setTourStep, toggleLeague, toggleSlot,
   type Category, type ScreenId,
 } from '../state/store';
@@ -80,8 +80,6 @@ function fragment(html: string): HTMLElement {
 const FORBIDDEN = /(?<![а-яё])слот|управляющ|(?<![а-яё])брон[ьияю]|бронир|штраф|вычет|зач[её]тн|(?<![а-яё])точк/i;
 /** Единственное разрешённое «точкой» — про отметку в ленте, а не про магазин. */
 const DOT_MARK = /отмечены точкой/gi;
-/** В слое показа «вычеты» названы как то, чего в разделе нет: это есть в задании (шаг 5 маршрута). */
-const ABSENT_NOTE = /Вычетов: баллы только прибавляются\./g;
 
 const BROKEN = /undefined|NaN|\[object|Infinity|\bnull\b/;
 
@@ -146,7 +144,7 @@ function audit(where: string): string[] {
   // В телефоне курьера запрещённых слов нет вовсе, кроме отметки-точки в ленте
   const inPhone = FORBIDDEN.exec(phone.replace(DOT_MARK, ''));
   if (inPhone) note(`в телефоне запрещённое слово «${phone.slice(Math.max(0, inPhone.index - 30), inPhone.index + 30)}»`);
-  const around = FORBIDDEN.exec(page.replace(DOT_MARK, '').replace(ABSENT_NOTE, ''));
+  const around = FORBIDDEN.exec(page.replace(DOT_MARK, ''));
   if (around) note(`на странице запрещённое слово «${page.slice(Math.max(0, around.index - 30), around.index + 30)}»`);
 
   for (const wrong of wrongForms(page)) note(`неверная форма слова при числе ${wrong}`);
@@ -200,9 +198,10 @@ function mustHave(screen: ScreenId, scenarioId: string, category: Category): str
       'Балл смены', `из ${RULES.score.max}`, 'Из чего сложился', 'Нагрузка и отдых', 'Не по моей вине', 'Неделя словами',
       `Правила · версия ${RULES.version}`, 'На выходы, заказы и оплату балл не влияет',
       ...(rookie ? [`Первые ${RULES.levels[1].from} смен`, 'Что нужно освоить'] : ['Сравнение с собой']),
-      ...(scenarioId === 'dip' ? ['Что подтянуть', 'Инцидент', 'Я в порядке'] : [])];
+      ...(scenarioId === 'dip' ? ['На что обратить внимание', 'Инцидент', 'Я в порядке'] : [])];
     case 'progress': return [...common, 'Уровень', s.level.current.name, 'Что даёт уровень', 'Как устроен раздел',
-      rookie ? 'Знаки первых смен' : 'Знаки', 'Тёплые слова за неделю', RULES.levelPerksNote,
+      rookie ? 'Знаки первых смен' : 'Знаки', 'Тёплые слова за неделю',
+      category === 'partner' ? 'Награды уровня определяет твоя компания.' : RULES.levelPerksNote,
       ...(rookie ? [] : ['Получено в первые смены']),
       ...(self ? ['Лига, по желанию'] : [])];
     case 'team': return [...common, 'Цель магазина на неделю', `${RULES.team.targetPct}% заказов без замечаний`, STORE.name,
@@ -212,7 +211,7 @@ function mustHave(screen: ScreenId, scenarioId: string, category: Category): str
       ...(self ? [s.access.title, 'Следующая неделя', 'раннее планирование', 'для всех']
         : category === 'partner' ? ['Выходы тебе назначает твоя компания', 'Справочно'] : ['График по трудовому договору', 'Справочно'])];
     case 'profile': return [...common, 'Мой прогресс', 'Уровень', 'Балл смены', 'Надёжность', 'Уже есть в приложении', ...LEGACY,
-      `${C.CATEGORY_NAME[category]} курьер`, getState().profile.name];
+      { self: 'Самозанятый курьер', partner: 'Курьер от партнёра', staff: 'Штатный курьер' }[category], getState().profile.name];
     default: return [...common, 'Этот экран концепт не меняет', 'Как в действующем приложении'];
   }
 }
@@ -226,8 +225,8 @@ function mustLack(screen: ScreenId, scenarioId: string, category: Category): str
     if (screen === 'progress') return ['Лига'];
     if (screen === 'week' || screen === 'feed') return noPlanning;
   }
-  if (screen === 'week' && rookie) return ['Сравнение с собой', 'Что подтянуть'];
-  if (screen === 'week' && scenarioId === 'steady') return ['Что подтянуть', 'Инцидент'];
+  if (screen === 'week' && rookie) return ['Сравнение с собой', 'На что обратить внимание'];
+  if (screen === 'week' && scenarioId === 'steady') return ['На что обратить внимание', 'Инцидент'];
   if (screen === 'progress' && rookie) return ['Включить лигу', 'Получено в первые смены'];
   return [];
 }
@@ -279,9 +278,13 @@ describe('каждый экран каждой роли, сценария и к�
         const rules = [
           `Правила · версия ${RULES.version}`, `Правила для: ¦ ${rulesFor[category]}`, 'Балл смены', 'Уровни', 'Знаки',
           'Надёжность выходов и отмены', 'Отдых', 'Не по моей вине', 'Цель магазина', 'Чего в правилах нет',
-          RULES.changesLabel, `объявлено за ${RULES.noticeDays} дней до начала`, RULES.levelPerksNote,
-          'После 6 рабочих дней подряд отмена следующего выхода бесплатная в любой момент.',
-          'Скорости доставки, времени в пути и числа заказов.', 'Процент округляется вниз.',
+          RULES.changesLabel, `объявлено за ${RULES.noticeDays} дней до начала`,
+          category === 'partner' ? 'Награды уровня определяет твоя компания.' : RULES.levelPerksNote,
+          'После 6 рабочих дней подряд следующий выход можно отменить без последствий в любой момент.',
+          'Скорости доставки, времени в пути, числа заказов за смену и за неделю.',
+          'Отрицательных баллов и удержаний из оплаты нет. Учтённая жалоба или замечание уменьшают балл смены: 25 вместо 50.',
+          'Замечание оставляет куратор при закрытии смены и пишет причину.', 'Что мы записываем',
+          'Сроки, подарки и пороги в этих правилах показаны как пример.', 'Процент округляется вниз.',
           ...(self ? ['Раннее планирование', 'Запасной пропуск за 4 недели', 'Лига, по желанию'] : ['Раннего планирования нет', 'Для этой категории лиги нет.']),
           ...(category === 'partner' ? ['Решения о сменах и оплате принимает твоя компания.'] : []),
         ];
@@ -300,7 +303,7 @@ describe('каждый экран каждой роли, сценария и к�
         sheet = textOf($('.sheet'));
         const rows = disputable(getState().events, scenarioById(sc.id).ctx);
         const appeal = ['Не по моей вине', 'Ответ обычно за 3 рабочих дня, не позже 14 дней.',
-          ...(rows.length === 0 ? ['На этой неделе нет жалоб, оценок 1–2 и пропусков.'] : []),
+          ...(rows.length === 0 ? ['На этой неделе нет жалоб, оценок 1–2, замечаний магазина и пропусков.'] : []),
           ...(category === 'partner' ? ['Решения о сменах и оплате принимает твоя компания.'] : [])];
         for (const need of appeal) if (!sheet.includes(need)) problems.push(`${where} · заявки: нет текста «${need}»`);
         if ($$('.sheet .dispute').length !== rows.length) problems.push(`${where} · заявки: строк ${$$('.sheet .dispute').length}, спорных событий ${rows.length}`);
@@ -328,7 +331,7 @@ describe('каждый экран каждой роли, сценария и к�
       expect(exit, sc.label).not.toBeNull();
       askCancelExit(exit!.at);
       let sheet = textOf($('.sheet'));
-      for (const need of ['Отменить выход?', 'Срок бесплатной отмены прошёл.', 'Отмена сейчас считается как половина пропуска.', 'Передать выход коллеге можно без пропуска.', 'Оставить как есть']) {
+      for (const need of ['Отменить выход?', 'Отменить без последствий можно было', 'Отмена сейчас снизит надёжность как половина пропуска.', 'Передать выход коллеге можно без потерь.', 'Оставить как есть']) {
         if (!sheet.includes(need)) problems.push(`${sc.label} · отмена: нет текста «${need}»`);
       }
       problems.push(...audit(`${sc.label} · вопрос об отмене`));
@@ -372,8 +375,8 @@ describe('каждый экран каждой роли, сценария и к�
 
         setRole('manager');
         page = textOf($('main'));
-        for (const need of ['Что получит компания и как это измерить', 'Удержание новичков', 'Дисциплина выходов', 'Качество', 'Производительность',
-          'Игровой слой её не трогает: она зависит от сборки и маршрутов.', '4 группы дарксторов', '8 недель до', 'не меньше 16 недель после',
+        for (const need of ['Что получит компания и как это измерить', 'Удержание новичков', 'Надёжность выходов', 'Что нужно решить', 'до 25 декабря 2026 года', 'оценка автора', 'по первоисточникам ещё не сверены', 'Качество', 'Производительность',
+          'Напрямую не поощряется: плата за заказ уже даёт этот стимул', '4 группы дарксторов', '8 недель до', 'не меньше 16 недель после',
           'Предварительно, подтверждают юристы.', 'Отчёт → прототип', 'из отчёта', 'пример']) {
           if (!page.includes(need)) problems.push(`${where} · руководитель: нет текста «${need}»`);
         }
@@ -512,6 +515,8 @@ describe('одно число на всех экранах', () => {
 describe('категории курьера', () => {
   it('курьеру партнёра и штатному про раннее планирование не говорят ни сводка, ни лента', () => {
     for (const category of ['partner', 'staff'] as const) {
+      setScenario('rookie');
+      loadString(null);
       setScenario('dip');
       setCategory(category);
       setScreen('week');
@@ -645,6 +650,86 @@ describe('нажатия в телефоне и вокруг него', () => {
     expect(audit('события после решений куратора')).toEqual([]);
   });
 
+  it('поздняя отмена выхода даёт сообщение, отмена вовремя тоже', () => {
+    const message = (): string => plain(document.querySelector('.toast')?.textContent);
+    setScenario('steady');
+    setScreen('slots');
+    click('[data-exit-cancel="Пт"]');
+    click('[data-ask-yes]');
+    expect(getState().exits[0].status).toBe('late');
+    expect(message()).toBe('Выход отменён позже срока. В надёжности это половина пропуска.');
+    click('[data-exit-cancel="Сб"]');
+    click('[data-ask-yes]');
+    expect(message()).toBe('Выход отменён. В надёжности он не учитывается.');
+  });
+
+  it('«Болею» у курьера партнёра и штатного: о паузе планирования не говорится', () => {
+    const message = (): string => plain(document.querySelector('.toast')?.textContent);
+    for (const category of ['partner', 'staff'] as const) {
+      setScenario('rookie');
+      loadString(null);
+      setScenario('dip');
+      setCategory(category);
+      const miss = disputable(getState().events, scenarioById('dip').ctx).find((d) => d.kind === 'slot')!;
+      openSheet('appeal');
+      pickDispute(miss.index);
+      const reason = $(`[data-reason="health"][data-index="${miss.index}"]`)!;
+      expect(textOf(reason)).toBe('Болею ¦ Справка не нужна');
+      reason.click();
+      expect(message()).toBe('Принято, справка не нужна.');
+      expect(cardText(`dispute-${miss.index}`)).toContain('Болею: справка не нужна.');
+      expect(cardText(`dispute-${miss.index}`)).not.toMatch(/не планируются/);
+    }
+  });
+
+  it('запись магазина оспаривается в шторке, заявка уходит куратору, после согласия запись исправлена', () => {
+    setScenario('dip');
+    const tare = disputable(getState().events, scenarioById('dip').ctx).find((d) => d.kind === 'store')!;
+    setScreen('feed');
+    click(`[data-dispute="${tare.index}"]`);
+    expect(cardText(`dispute-${tare.index}`)).toContain('Тара возвращена не вся');
+    expect($$(`[data-index="${tare.index}"][data-reason]`).map((x) => x.dataset.reason)).toEqual(['store_error', 'other']);
+    click(`[data-reason="store_error"][data-index="${tare.index}"]`);
+    expect(cardText(`dispute-${tare.index}`)).toContain('На рассмотрении');
+    const before = getState().snapshot.weekPoints;
+    approveAppeal(tare.index);
+    expect(getState().snapshot.weekPoints).toBe(before + 20);
+    click('[data-sheet-close]');
+    setScreen('feed');
+    expect(phoneText()).toContain('Запись о таре исправлена по заявке.');
+    expect(audit('после спора о таре')).toEqual([]);
+  });
+
+  it('строка без баллов в «Событиях» подписана словами, шторка прокручивается с клавиатуры', () => {
+    setScenario('dip');
+    setScreen('feed');
+    expect($$('.feed__d--zero').length).toBeGreaterThan(0);
+    for (const el of $$('.feed__d--zero')) expect(plain(el.textContent)).toBe('без баллов');
+    openSheet('rules');
+    expect($('.sheet__body')!.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('шаг 3: кнопка подаёт заявку за курьера и открывает очередь куратора', () => {
+    setPanel('tour');
+    click('[data-step="2"]');
+    click('[data-demo-quick]');
+    expect(getState()).toMatchObject({ role: 'curator', scenarioId: 'dip' });
+    expect(getState().appeals).toHaveLength(1);
+    expect(getState().appeals[0]).toMatchObject({ reason: 'packing', status: 'pending', by: 'curator' });
+    expect(getState().queue[0]).toMatchObject({ own: true, status: 'pending' });
+  });
+
+  it('после предела действий кнопка телефона отвечает сообщением', () => {
+    const message = (): string => plain(document.querySelector('.toast')?.textContent);
+    setScenario('steady');
+    for (let i = 0; i < 400; i++) toggleLeague();
+    setScreen('slots');
+    const status = getState().exits[0].status;
+    click('[data-exit-confirm="Пт"]');
+    expect(getState().exits[0].status).toBe(status);
+    expect(message()).toBe('Слишком много действий. Сбрось сценарий.');
+  });
+
   it('причина «Болею» принимается сразу и ставит планирование на паузу: выход не выбрать', () => {
     setScenario('dip');
     const miss = disputable(getState().events, scenarioById('dip').ctx).find((d) => d.kind === 'slot')!;
@@ -652,11 +737,11 @@ describe('нажатия в телефоне и вокруг него', () => {
     setScreen('slots');
     const card = cardText('planning');
     expect(card).toContain('Планирование новых выходов приостановлено');
-    expect(card).toContain('После причины «Болею» пауза 3 дня. Снова откроется в пятницу.');
+    expect(card).toContain('После причины «Болею» новые выходы не планируются 3 дня со дня пропуска: это время на восстановление. Снова откроется в пятницу.');
     expect($$('[data-card="next-week"] button')).toHaveLength(0);
-    expect($$('[data-card="next-week"] .slot__pill').map((x) => plain(x.textContent))).toEqual(['Пауза', 'Пауза', 'Пауза', 'Занят', 'Пауза']);
+    expect($$('[data-card="next-week"] .slot__pill').map((x) => plain(x.textContent))).toEqual(['Пауза', 'Пауза', 'Пауза', 'Выход взят', 'Пауза']);
     openSheet('appeal');
-    expect(cardText(`dispute-${miss.index}`)).toContain('Заболел: справка не нужна; планирование новых выходов приостановится на 3 дня.');
+    expect(cardText(`dispute-${miss.index}`)).toContain('Болею: справка не нужна; 3 дня со дня пропуска новые выходы не планируются.');
     expect(audit('пауза после болезни')).toEqual([]);
     // В пятницу пауза кончается
     nextDay('clean');
@@ -667,7 +752,7 @@ describe('нажатия в телефоне и вокруг него', () => {
     setScenario('steady');
     setScreen('slots');
     expect(cardText('next-exit')).toContain('Завтра, в пятницу, ¦ 09:00–16:00');
-    expect(cardText('next-exit')).toContain('Срок бесплатной отмены прошёл.');
+    expect(cardText('next-exit')).toContain('Отменить без последствий можно было в четверг до 09:00. Отмена сейчас снизит надёжность как половина пропуска.');
     click('[data-exit-confirm="Пт"]');
     expect(cardText('next-exit')).toContain('Подтверждён');
     click('[data-exit-hand="Пт"]');
@@ -810,7 +895,7 @@ describe('склонения и крайние состояния в компо�
     expect(textOf(top)).not.toContain('до следующего');
   });
 
-  it('«Что подтянуть», новые события, спорные события, «Вся неделя»: формы для 1, 2, 5, 11, 21, 22', () => {
+  it('«На что обратить внимание», новые события, спорные события, «Вся неделя»: формы для 1, 2, 5, 11, 21, 22', () => {
     for (const n of N) {
       const items = Array.from({ length: n }, (_, i) => ({ title: `Пункт ${i + 1}`, text: 'Текст.' }));
       expect(textOf(fragment(C.fixes(items, []))), String(n)).toContain(`${n} ${plural(n, 'пункт', 'пункта', 'пунктов')}`);
@@ -880,7 +965,7 @@ describe('склонения и крайние состояния в компо�
     setScenario('steady');
     nextDay('clean');
     expect(cardText('load')).toContain('6 рабочих дней подряд. Пора отдохнуть.');
-    expect(cardText('load')).toContain('Завтрашний выход можно отменить бесплатно в любой момент.');
+    expect(cardText('load')).toContain('Завтрашний выход можно отменить без последствий в любой момент.');
     click('[data-rest]');
     expect(getState().exits.find((e) => e.at === 'Сб')?.status).toBe('cancelled');
     expect(getState().snapshot.access.pct).toBe(100);
