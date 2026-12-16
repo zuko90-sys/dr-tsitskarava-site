@@ -6,6 +6,7 @@ import type { Snapshot } from '../engine/types';
 import type { AppState } from '../state/store';
 import * as C from './components';
 import { disputable, excuseRule } from '../state/appeals';
+import { ROOKIE_LESSONS } from '../state/scenarios';
 
 export const SCREENS = ['shift', 'feed', 'progress', 'league', 'team', 'slots'] as const;
 export type ScreenId = (typeof SCREENS)[number];
@@ -45,18 +46,6 @@ function weekSlots(mySlots: string[], earlyOpen: boolean, onHold: boolean) {
           : r.early && earlyOpen ? 'free' : 'later') as C.SlotState,
   }));
 }
-
-const ROOKIE_CHECKLIST = [
-  'Собрать заказ по списку и сверить состав',
-  'Проверить сроки годности при сборке',
-  'Оформить возврат прямо у двери',
-  'Найти подъезд по коду домофона',
-  'Что делать, если клиента нет дома',
-  'Как сдать тару в конце смены',
-  'Холодовая цепь в жару: что нельзя везти дольше 20 минут',
-  'Если сломался велосипед посреди маршрута',
-  'Если заказ повредился в дороге',
-];
 
 /** Название магазина условное: в концепте нет настоящих адресов. */
 const STORE_NAME = 'Даркстор «Примерный»';
@@ -134,7 +123,7 @@ function shift(s: Snapshot, rookie: boolean, state: AppState): string {
     parts.push(C.checklist({
       label: `Первые ${count(s.rookieShifts, 'смена', 'смены', 'смен')}`, title: 'Что нужно освоить',
       right: `смена ${s.level.done} из ${s.rookieShifts}`,
-      items: ROOKIE_CHECKLIST.map((text, i) => ({ text, done: state.checklist.includes(i) })),
+      items: ROOKIE_LESSONS.map((text, i) => ({ text, done: state.checklist.includes(i) })),
     }));
     parts.push(C.note(
       `Первые ${count(s.rookieShifts, 'смена', 'смены', 'смен')} тебя ни с кем не сравнивают, а выходы ты планируешь раньше остальных. Счёт идёт по сменам, поэтому выходить можно в своём темпе.`,

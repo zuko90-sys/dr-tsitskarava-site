@@ -101,12 +101,29 @@ const week = (days: [string, Day][]): CourierEvent[] => days.flatMap(([at, d]) =
 /* Все три журнала заканчиваются вечером четверга: смена четверга закрыта. */
 const TODAY = 'Чт';
 
+/**
+ * Что новичок осваивает за первые смены. Пройденный урок записан в журнале
+ * событием «урок пройден» с тем же названием, поэтому список на экране
+ * и журнал говорят об одном и том же.
+ */
+export const ROOKIE_LESSONS = [
+  'Собрать заказ по списку и сверить состав',
+  'Проверить сроки годности при сборке',
+  'Оформить возврат прямо у двери',
+  'Найти подъезд по коду домофона',
+  'Что делать, если клиента нет дома',
+  'Как сдать тару в конце смены',
+  'Холодовая цепь в жару: что везти в термосумке',
+  'Если сломался велосипед посреди маршрута',
+  'Если заказ повредился в дороге',
+];
+
 /* ─────────────────── Первые смены ─────────────────── */
-/* Айгуль, первая неделя: четыре смены из тридцати. Её ни с кем не сравнивают. */
+/* Айгуль, первая неделя: четыре смены из тридцати и четыре урока из девяти. Её ни с кем не сравнивают. */
 const rookie = week([
-  ['Пн', { pdd: true, slot: 'ok', deliveries: 7, fives: 3, lessons: ['Как сдать тару в конце смены'], tare: 'all', shift: 'clean', hours: 6 }],
-  ['Вт', { slot: 'ok', deliveries: 7, fives: 2, fours: 1, tare: 'all', shift: 'clean', hours: 6 }],
-  ['Ср', { slot: 'ok', deliveries: 7, fives: 2, lessons: ['Упаковка хрупкого'], kudos: [{ from: 'Тимур А.', text: 'Для третьего дня очень ровно. Так и держи' }], tare: 'all', shift: 'clean', hours: 6 }],
+  ['Пн', { pdd: true, slot: 'ok', deliveries: 7, fives: 3, lessons: [ROOKIE_LESSONS[0], ROOKIE_LESSONS[1]], tare: 'all', shift: 'clean', hours: 6 }],
+  ['Вт', { slot: 'ok', deliveries: 7, fives: 2, fours: 1, lessons: [ROOKIE_LESSONS[2]], tare: 'all', shift: 'clean', hours: 6 }],
+  ['Ср', { slot: 'ok', deliveries: 7, fives: 2, lessons: [ROOKIE_LESSONS[3]], kudos: [{ from: 'Тимур А.', text: 'Для третьего дня очень ровно. Так и держи' }], tare: 'all', shift: 'clean', hours: 6 }],
   ['Чт', { slot: 'ok', deliveries: 6, fives: 1, compliments: ['polite'], fours: 1, tare: 'all', shift: 'clean', hours: 6 }],
 ]);
 

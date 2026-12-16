@@ -4,7 +4,7 @@ import { evaluate, excuseOf, isValidEvent, markAll, storeGoal } from './engine';
 import { RULES } from './rules';
 import { count, fill, floorPct, plural } from './text';
 import type { BadgeCarry, CourierEvent, EvaluateContext, ExcuseId, RulesConfig, Snapshot } from './types';
-import { SCENARIOS, scenarioById } from '../state/scenarios';
+import { ROOKIE_LESSONS, SCENARIOS, scenarioById } from '../state/scenarios';
 
 /* ─────────────────────────── ПОМОЩНИКИ ─────────────────────────── */
 
@@ -1907,6 +1907,10 @@ describe('сценарии', () => {
     expect(badge(s, 'tare_first')).toMatchObject({ done: 4, need: 5 });
     expect(s.fixes).toEqual([]);
     expect(s.load).toMatchObject({ daysInRow: 4, hours: 24, rest: false });
+    // Уроки журнала — первые пункты списка «Что нужно освоить»: лента и список не расходятся
+    const lessons = s.feed.filter((f) => f.text === 'Урок пройден').map((f) => f.detail).reverse();
+    expect(lessons).toEqual(ROOKIE_LESSONS.slice(0, 4));
+    expect(new Set(ROOKIE_LESSONS).size).toBe(ROOKIE_LESSONS.length);
   });
 
   it('ровная неделя: четыре закрытые смены, хороший балл, раннее планирование открыто', () => {

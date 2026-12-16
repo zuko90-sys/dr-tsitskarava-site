@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { isExcused } from '../engine/engine';
 import { disputable, excusesFor, shiftAppeals, systemFinds } from './appeals';
-import { scenarioById } from './scenarios';
+import { ROOKIE_LESSONS, scenarioById } from './scenarios';
 import {
   ackIncident, contest, getState, pickDispute, pushEvent, resetScenario, resolveAppeal,
   setScenario, takeRest, today, toggleCheck, toggleLeague, toggleSlot, weekOver,
@@ -385,6 +385,13 @@ describe('хранилище: выходы следующей недели и ч
     expect(getState().checklist).toContain(4);
     toggleCheck(0);
     expect(getState().checklist).not.toContain(0);
+  });
+
+  it('отмеченные с самого начала пункты чек-листа — это уроки из журнала новичка', () => {
+    setScenario('rookie');
+    const passed = getState().events.flatMap((e) => (e.type === 'training' ? [ROOKIE_LESSONS.indexOf(e.topic)] : []));
+    expect(passed).toEqual([0, 1, 2, 3]);
+    expect(getState().checklist).toEqual(passed);
   });
 
   it('сброс сценария возвращает выходы и чек-лист к исходным', () => {
