@@ -202,7 +202,7 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 
 .stat-list{display:flex;flex-direction:column;gap:9px;flex:1;min-width:0}
 .stat{display:flex;align-items:baseline;gap:8px;font-size:13px}
-.stat__k{color:var(--ink-2);white-space:nowrap}
+.stat__k{color:var(--ink-2);min-width:0}
 .stat__line{flex:1;border-bottom:1px dotted var(--line);transform:translateY(-3px)}
 .stat__v{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .stat__v--good{color:var(--green-deep)}

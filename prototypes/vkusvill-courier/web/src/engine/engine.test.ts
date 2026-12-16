@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DAY_ORDER } from './days';
-import { evaluate, excuseOf, forgivenRating, isValidEvent, storeGoal } from './engine';
+import { evaluate, excuseOf, isValidEvent, markAll, storeGoal } from './engine';
 import { RULES } from './rules';
 import { count, fill, floorPct, plural } from './text';
 import type { BadgeCarry, CourierEvent, EvaluateContext, ExcuseId, RulesConfig, Snapshot } from './types';
@@ -33,6 +33,10 @@ const freeCancel = (at = 'Вт'): CourierEvent => ({ type: 'slot_missed', at, wa
 
 /** Безупречная смена: пять пятёрок, вся тара, без замечаний. Ровно 100 баллов. */
 const perfect = (at: string): CourierEvent[] => [...many(5, () => five(at)), tare(at), shift(at)];
+
+/** Позиция худшей оценки недели, которая не учитывается, или −1. */
+const forgivenRating = (events: CourierEvent[], rules: RulesConfig): number =>
+  markAll(events, rules, CTX).findIndex((m) => m.why === 'worst');
 
 const badge = (s: Snapshot, id: string) => [...s.badges, ...s.earlyBadges].find((b) => b.id === id)!;
 const earnedIds = (s: Snapshot): string[] => [...s.badges, ...s.earlyBadges].filter((b) => b.earned).map((b) => b.id);

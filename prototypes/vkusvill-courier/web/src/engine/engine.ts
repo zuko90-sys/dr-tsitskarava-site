@@ -10,7 +10,7 @@ import type {
 /* ─────────────────────────── СОБЫТИЯ ─────────────────────────── */
 
 /** Совпадает ли событие с образцом. Пустой образец совпадает со всем. */
-export function matches(event: CourierEvent, on: string, match?: Match): boolean {
+function matches(event: CourierEvent, on: string, match?: Match): boolean {
   if (event.type !== on) return false;
   if (!match) return true;
   const bag = event as unknown as Record<string, unknown>;
@@ -173,14 +173,6 @@ export function markAll(events: CourierEvent[], rules: RulesConfig, ctx: Evaluat
   if (worstIndex !== -1) marks[worstIndex] = { counted: false, why: 'worst' };
 
   return marks;
-}
-
-/**
- * Позиция худшей оценки недели, которая не учитывается, или −1.
- * Неучтённые по другой причине оценки в выборе не участвуют.
- */
-export function forgivenRating(events: CourierEvent[], rules: RulesConfig): number {
-  return markAll(events, rules, { shiftsBefore: 0 }).findIndex((m) => m.why === 'worst');
 }
 
 /* ─────────────────────────── БАЛЛ СМЕНЫ ─────────────────────────── */
