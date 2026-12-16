@@ -1,261 +1,653 @@
 import { DAY_NAMES, dayIndex, onDay } from '../engine/days';
 import { RULES } from '../engine/rules';
-import { cap, count, fmtHalf, fmtHours, low, plural } from '../engine/text';
+import { cap, count, fill, fmtHalf, fmtHours, low, plural } from '../engine/text';
 import type {
-  AccessState, BadgeState, BucketId, ExcuseId, FeedEntry, LeagueState, LoadState, Nudge, Praise, Third,
+  AccessState, BadgeRule, BadgeState, BucketId, FeedEntry, LeagueState, LevelState, LoadState,
+  Praise, ShiftScore, StoreGoal, Third,
 } from '../engine/types';
 import {
-  DECLINE_TEMPLATES, NOTE_MAX, excusesFor,
+  DECLINE_TEMPLATES, NOTE_MAX, excuseRule, excusesFor,
   type Appeal, type AppealStats, type Disputable, type QueueItem,
 } from '../state/appeals';
-import type { Ask, ExitStatus, ExitView, ReminderKind, SlotView } from '../state/store';
+import type { Ask, Category, ExitStatus, ExitView, IncidentView, ReminderKind, SlotView } from '../state/store';
 import { icon } from './icons';
 
-/* Экранирование: в данные попадают имена и тексты правил, а не разметка. */
+/* Экранирование: имена, пояснения и тексты правил попадают на экран как текст, а не как разметка. */
 export function esc(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 }
 
 const dayName = (at: string): string => DAY_NAMES[at] ?? at;
-const signed = (n: number): string => (n > 0 ? `+${n}` : String(n));
+const plus = (n: number): string => (n > 0 ? `+${n}` : '0');
 
-/** Срок ответа на обращение одной фразой, из правил. */
-const APPEAL_TERM = `ответ обычно за ${count(RULES.appeals.targetDays, 'рабочий день', 'рабочих дня', 'рабочих дней')}, не позже ${count(RULES.appeals.maxDays, 'дня', 'дней', 'дней')}`;
+/* ─────────────────────────── СЛОВА ИЗ ПРАВИЛ ─────────────────────────── */
+
+const R = RULES.reliability;
+
+/** Срок словами: «сутки» или «12 часов». */
+const span = (hours: number): string => (hours === 24 ? 'сутки' : count(hours, 'час', 'часа', 'часов'));
+
+/** Срок бесплатной отмены: «не позже чем за сутки до выхода». */
+const FREE_CANCEL = `не позже чем за ${span(R.freeCancelHours)} до выхода`;
+
+/** Вес поздней отмены: «половина пропуска». */
+const LATE_WEIGHT = R.lateCancelWeight === 0.5 ? 'половина пропуска' : `${fmtHalf(R.lateCancelWeight)} пропуска`;
+
+const WINDOW = count(R.windowWeeks, 'неделю', 'недели', 'недель');
+const REST_DAYS = count(RULES.load.restAfterDays, 'рабочего дня', 'рабочих дней', 'рабочих дней');
+
+/** Срок ответа куратора одной фразой. */
+const APPEAL_TERM = `Ответ обычно за ${count(RULES.appeals.targetDays, 'рабочий день', 'рабочих дня', 'рабочих дней')}, не позже ${count(RULES.appeals.maxDays, 'дня', 'дней', 'дней')}.`;
+
+/** Одна оговорка на весь раздел: что ни на что не влияет. */
+const NO_EFFECT = 'На выходы, заказы и оплату';
+
+export const CATEGORY_NAME: Record<Category, string> = {
+  self: 'Самозанятый', partner: 'От партнёра', staff: 'Штатный',
+};
+const RULES_FOR: Record<Category, string> = {
+  self: 'самозанятых курьеров', partner: 'курьеров от партнёра', staff: 'штатных курьеров',
+};
+
+/* ─────────────────────────── КАРТОЧКИ ─────────────────────────── */
 
 type Tone = 'green' | 'warn' | 'flat' | undefined;
 const toneClass = (t: Tone): string =>
-  t === 'green' ? ' card--green' : t === 'warn' ? ' card--warn' : t === 'flat' ? ' card--flat' : '';
+  (t === 'green' ? ' card--green' : t === 'warn' ? ' card--warn' : t === 'flat' ? ' card--flat' : '');
 
-export function card(opts: {
-  label?: string; title?: string; note?: string; tone?: Tone; big?: boolean; body?: string;
+/** Атрибут, по которому карточку находит слой показа: подсветка шага маршрута. */
+const mark = (id?: string): string => (id ? ` data-card="${esc(id)}"` : '');
+
+/**
+ * Карточка. Заголовок карточки — h3: у экрана есть свой h2 в шапке.
+ * Текст label, title и note экранируется, body вставляется как готовая разметка.
+ */
+export function card(o: {
+  id?: string; label?: string; title?: string; note?: string; tone?: Tone; big?: boolean; body?: string;
 }): string {
-  return `<div class="card${toneClass(opts.tone)}">`
-    + (opts.label ? `<p class="card__label">${esc(opts.label)}</p>` : '')
-    + (opts.title ? `<p class="card__title${opts.big ? ' card__title--lg' : ''}">${esc(opts.title)}</p>` : '')
-    + (opts.body ?? '')
-    + (opts.note ? `<p class="card__note">${opts.note}</p>` : '')
-    + '</div>';
+  const label = o.label
+    ? (o.title ? `<p class="card__label">${esc(o.label)}</p>` : `<h3 class="card__label">${esc(o.label)}</h3>`)
+    : '';
+  return `<section class="card${toneClass(o.tone)}"${mark(o.id)}>`
+    + label
+    + (o.title ? `<h3 class="card__title${o.big ? ' card__title--lg' : ''}">${esc(o.title)}</h3>` : '')
+    + (o.note ? `<p class="card__note">${esc(o.note)}</p>` : '')
+    + (o.body ?? '')
+    + '</section>';
 }
 
-export function live(opts: { text: string; meta: string; note?: string; tone?: Tone }): string {
-  return `<div class="card${toneClass(opts.tone)}">`
-    + '<div class="live"><span class="live__dot"></span>'
-    + `<span class="live__text">${esc(opts.text)}</span>`
-    + `<span class="live__meta num">${esc(opts.meta)}</span></div>`
-    + (opts.note ? `<p class="card__note">${esc(opts.note)}</p>` : '')
-    + '</div>';
-}
-
-/** Неделя словами — абзац, собранный движком из тех же цифр, что и экраны. */
-export function summary(text: string): string {
-  return '<div class="card"><p class="card__label">Неделя словами</p>'
-    + `<p class="summary">${esc(text)}</p></div>`;
-}
-
-export function ring(opts: {
-  label: string; value: number; unit: string; pct: number; tone?: Tone; note?: string;
-  stats: { k: string; v: string; mood?: 'good' | 'warn' }[];
-}): string {
-  const dash = Math.round(283 - (283 * Math.max(0, Math.min(100, opts.pct))) / 100);
-  return `<div class="card"><p class="card__label">${esc(opts.label)}</p>`
-    + `<div class="ring-row"><div class="ring${opts.tone === 'warn' ? ' ring--warn' : ''}" style="--dash:${dash}">`
-    + '<svg viewBox="0 0 100 100" aria-hidden="true">'
-    + '<circle class="ring__track" cx="50" cy="50" r="45"></circle>'
-    + '<circle class="ring__fill" cx="50" cy="50" r="45"></circle></svg>'
-    + `<div class="ring__center"><div class="ring__big num">${opts.value}</div>`
-    + `<div class="ring__small">${opts.unit}</div></div></div>`
-    + '<ul class="stat-list">'
-    + opts.stats.map((s) => '<li class="stat">'
-      + `<span class="stat__k">${esc(s.k)}</span><span class="stat__line"></span>`
-      + `<span class="stat__v${s.mood ? ` stat__v--${s.mood}` : ''} num">${esc(s.v)}</span></li>`).join('')
-    + '</ul></div>'
-    + (opts.note ? `<p class="card__note">${esc(opts.note)}</p>` : '')
-    + '</div>';
-}
-
-export function bar(pct: number, tone?: Tone): string {
-  return `<div class="bar${tone === 'warn' ? ' bar--warn' : ''}" style="--pct:${pct}%">`
+/** Полоса прогресса с подписью для скринридера. */
+export function bar(pct: number, label: string, tone?: Tone): string {
+  const value = Math.max(0, Math.min(100, Math.round(pct)));
+  return `<div class="bar${tone === 'warn' ? ' bar--warn' : ''}" role="progressbar" aria-label="${esc(label)}" `
+    + `aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}" style="--pct:${value}%">`
     + '<span class="bar__fill"></span></div>';
 }
 
-export function goal(opts: {
-  label: string; title: string; pct: number; left: string; right: string;
-  reward?: string; tone?: Tone; big?: boolean; note?: string;
-}): string {
-  return `<div class="card${toneClass(opts.tone)}">`
-    + `<p class="card__label">${esc(opts.label)}</p>`
-    + `<p class="card__title${opts.big ? ' card__title--lg' : ''}">${esc(opts.title)}</p>`
-    + (opts.note ? `<p class="card__note">${esc(opts.note)}</p>` : '')
-    + bar(opts.pct, opts.tone)
-    + `<div class="bar-legend"><span class="num">${esc(opts.left)}</span><span>${esc(opts.right)}</span></div>`
-    + (opts.reward ? `<p class="reward">${icon('spark', 2)}<span>${esc(opts.reward)}</span></p>` : '')
-    + '</div>';
+const legend = (left: string, right: string): string =>
+  `<div class="bar-legend"><span class="num">${esc(left)}</span><span class="num">${esc(right)}</span></div>`;
+
+/** Строки «название … значение». */
+function statList(items: { k: string; v: string; mood?: 'good' | 'warn' }[]): string {
+  return '<ul class="stat-list">'
+    + items.map((s) => `<li class="stat"><span class="stat__k">${esc(s.k)}</span><span class="stat__line"></span>`
+      + `<span class="stat__v${s.mood ? ` stat__v--${s.mood}` : ''} num">${esc(s.v)}</span></li>`).join('')
+    + '</ul>';
 }
 
 export function note(text: string, iconName = 'info', tone?: 'warn'): string {
   return `<p class="note-chip${tone === 'warn' ? ' note-chip--warn' : ''}">`
-    + `${icon(iconName, 2)}<span>${text}</span></p>`;
+    + `${icon(iconName, 2)}<span>${esc(text)}</span></p>`;
 }
 
-/** Ссылка на правила: откуда цифры и что менялось. Открывает шторку. */
-export function rulesLink(text = `Правила · версия ${RULES.version} · что изменилось`): string {
-  return `<button class="rules-link" type="button" data-sheet-open="rules">${icon('book', 2)}<span>${esc(text)}</span></button>`;
+/** Строка-кнопка: открывает шторку или экран. */
+function rowLink(o: { attrs: string; icon: string; title: string; sub?: string; id?: string; tone?: 'warn' }): string {
+  return `<button class="rowlink${o.tone === 'warn' ? ' rowlink--warn' : ''}" type="button" ${o.attrs}${mark(o.id)}>`
+    + `<span class="rowlink__ic">${icon(o.icon, 2)}</span>`
+    + `<span class="rowlink__body"><span class="rowlink__t">${esc(o.title)}</span>`
+    + (o.sub ? `<span class="rowlink__s">${esc(o.sub)}</span>` : '')
+    + `</span><span class="rowlink__go">${icon('next', 2)}</span></button>`;
 }
 
-export function levels(items: { name: string; meta: string; state: '' | 'done' | 'now' }[], noteText?: string): string {
-  return '<div class="card"><p class="card__label">Путь</p><ul class="levels">'
-    + items.map((l) => {
-      const inner = l.state === 'done' ? icon('check', 3.5) : l.state === 'now' ? '<i></i>' : '';
-      return `<li class="level ${l.state}"><span class="level__pip">${inner}</span>${esc(l.name)}`
-        + `<span class="level__meta num">${esc(l.meta)}</span></li>`;
-    }).join('')
-    + '</ul>' + (noteText ? `<p class="card__note">${esc(noteText)}</p>` : '') + '</div>';
+/** Ссылка на правила: открывает шторку. */
+export function rulesLink(): string {
+  return rowLink({
+    attrs: 'data-sheet-open="rules"', icon: 'book', id: 'rules-link',
+    title: `Правила · версия ${RULES.version}`, sub: 'Баллы, уровни, знаки, надёжность, отмены, отдых',
+  });
 }
 
-export function badges(label: string, items: BadgeState[], boxId: string): string {
-  return `<div class="card"><p class="card__label">${esc(label)}</p><div class="badges">`
-    + items.map((b) => {
-      const locked = !b.earned;
-      // Прогресс показывается прямо на знаке: скрытое правило читается как обман.
-      const progress = b.earned ? '' : `<br>${b.done} из ${b.need}`;
-      const tier = b.tier && b.earned
-        ? ` Ступень ${b.tier.reached} из ${b.tier.of}.${b.tier.next === null ? '' : ` До следующей: ${b.tier.total} из ${b.tier.next}.`}`
-        : '';
-      const how = esc(b.how)
-        + (b.earned ? ' <b>Получен.</b> Знак остаётся у тебя.' : '')
-        + esc(tier)
-        + (b.misses > 0 ? ` Сейчас в счёте замечаний: ${b.misses}. Со временем они выйдут из счёта, знак не обнуляется.` : '');
-      return `<button class="badge${locked ? ' locked' : ''}" type="button" aria-expanded="false" aria-controls="${esc(boxId)}" `
-        + `data-how="${how.replace(/"/g, '&quot;')}">`
-        + `<span class="badge__ic">${icon(b.icon)}</span>`
-        + `<span class="badge__n">${esc(b.name)}${progress}</span></button>`;
-    }).join('')
-    + `</div><div class="badge__how" id="${esc(boxId)}" data-how-box hidden></div></div>`;
+/* ─────────────────────────── ПРОФИЛЬ И ЗАГЛУШКИ ─────────────────────────── */
+
+/** Кто вошёл: имя, магазин и категория курьера. */
+export function profileHead(o: { name: string; initial: string; sub: string; category: Category }): string {
+  return '<section class="card card--flat who">'
+    + `<span class="who__av" aria-hidden="true">${esc(o.initial)}</span>`
+    + `<div><h3 class="who__n">${esc(o.name)}</h3>`
+    + `<p class="who__s">${esc(o.sub)}</p>`
+    + `<p class="who__s">${esc(CATEGORY_NAME[o.category])} курьер</p></div>`
+    + '</section>';
 }
 
-/** Тёплые слова: комплименты и спасибо клиентов, спасибо коллег. Баллов за них нет. */
-export function praise(items: Praise[]): string {
-  if (items.length === 0) return '';
-  return '<div class="card"><p class="card__label">Тёплые слова за неделю</p><div class="chips">'
-    + items.map((p) => `<span class="chip">${icon('heart', 2)}${esc(p.label)}<b class="num">× ${p.count}</b></span>`).join('')
-    + '</div><p class="card__note">Комплименты и «спасибо» оставляют клиенты, «спасибо» пишут и коллеги. '
-    + 'Их видишь только ты, баллов за них нет.</p></div>';
+/** Новая карточка в профиле: вход в раздел «Мой прогресс» с короткой сводкой. */
+export function progressEntry(o: {
+  screen: string; level: string; score: number; max: number; closed: number; reliability: number | null; unread: number;
+}): string {
+  const news = o.unread > 0
+    ? count(o.unread, 'новое событие', 'новых события', 'новых событий')
+    : 'Новых событий нет';
+  return `<button class="entry" type="button" data-screen="${esc(o.screen)}" data-card="progress-entry">`
+    + '<span class="entry__head"><span class="entry__t">Мой прогресс</span>'
+    + '<span class="entry__new">новое</span>'
+    + `<span class="entry__go">${icon('next', 2)}</span></span>`
+    + '<span class="entry__grid">'
+    + `<span class="entry__cell"><span class="entry__k">Уровень</span><span class="entry__v">${esc(o.level)}</span></span>`
+    + `<span class="entry__cell"><span class="entry__k">Балл смены</span><span class="entry__v num">${o.closed > 0 ? `${o.score} из ${o.max}` : '—'}</span></span>`
+    + `<span class="entry__cell"><span class="entry__k">Надёжность выходов</span><span class="entry__v num">${o.reliability === null ? '—' : `${o.reliability}%`}</span></span>`
+    + '</span>'
+    + `<span class="entry__news${o.unread > 0 ? ' entry__news--on' : ''}">${icon('bell', 2)}${esc(news)}</span>`
+    + '</button>';
+}
+
+/** Пункты действующего приложения: они есть и сейчас, концепт их не меняет. */
+export function legacyList(items: string[]): string {
+  return '<section class="legacy" aria-label="Уже есть в приложении">'
+    + '<h3 class="legacy__h">Уже есть в приложении</h3><ul class="legacy__list">'
+    + items.map((t) => `<li class="legacy__i"><span>${esc(t)}</span>${icon('next', 2)}</li>`).join('')
+    + '</ul></section>';
+}
+
+/** Экран действующего приложения, который концепт не трогает. */
+export function stub(line: string): string {
+  return '<section class="stub" data-card="stub">'
+    + `<span class="stub__ic">${icon('info', 1.8)}</span>`
+    + '<h3 class="stub__t">Этот экран концепт не меняет</h3>'
+    + `<p class="stub__s">${esc(line)}</p></section>`;
+}
+
+/* ─────────────────────────── НЕДЕЛЯ ─────────────────────────── */
+
+const REMARK: Record<NonNullable<ShiftScore['remark']>, string> = {
+  store: 'замечание магазина при закрытии',
+  complaint: 'учтённая жалоба за этот день',
+};
+
+/**
+ * Кольцо с баллом смены и разбор под ним: три части балла по закрытым сменам,
+ * балл каждой смены и проверка среднего. Числа разбора целые, поэтому сходятся с кольцом.
+ */
+export function score(o: {
+  value: number; max: number; warn: boolean; shifts: ShiftScore[];
+  parts: { name: string; got: number; of: number }[];
+}): string {
+  const closed = o.shifts.length;
+  const pct = o.max > 0 ? Math.max(0, Math.min(100, Math.round((o.value / o.max) * 100))) : 0;
+  const dash = Math.round(283 - (283 * pct) / 100);
+  const ring = `<div class="ring${o.warn ? ' ring--warn' : ''}" role="progressbar" aria-label="Балл смены" `
+    + `aria-valuemin="0" aria-valuemax="${o.max}" aria-valuenow="${o.value}" style="--dash:${dash}">`
+    + '<svg viewBox="0 0 100 100" aria-hidden="true">'
+    + '<circle class="ring__track" cx="50" cy="50" r="45"></circle>'
+    + '<circle class="ring__fill" cx="50" cy="50" r="45"></circle></svg>'
+    + `<div class="ring__center"><div class="ring__big num">${closed > 0 ? o.value : '—'}</div>`
+    + `<div class="ring__small">из ${o.max}</div></div></div>`;
+
+  if (closed === 0) {
+    return '<section class="card" data-card="score"><p class="card__label">Эта неделя</p>'
+      + `<div class="ring-row">${ring}<div class="ring-side"><h3 class="card__title">Балл смены</h3>`
+      + '<p class="card__note">Закрытых смен на этой неделе пока нет. Балл появится после первой.</p></div></div>'
+      + `<p class="card__note">${NO_EFFECT} балл не влияет.</p></section>`;
+  }
+
+  const totals = o.shifts.map((s) => s.total);
+  const remarks = o.shifts.filter((s) => s.remark !== null)
+    .map((s) => `${dayName(s.at)}: смена с замечанием, ${REMARK[s.remark!]}.`);
+
+  return '<section class="card" data-card="score"><p class="card__label">Эта неделя</p>'
+    + `<div class="ring-row">${ring}<div class="ring-side"><h3 class="card__title">Балл смены</h3>`
+    + `<p class="card__note">Среднее за ${count(closed, 'закрытую смену', 'закрытые смены', 'закрытых смен')}.</p></div></div>`
+    + '<p class="card__sub">Из чего сложился</p>'
+    + statList(o.parts.map((p) => ({ k: p.name, v: `${p.got} из ${p.of}`, mood: p.got < p.of ? undefined : 'good' })))
+    + '<ul class="days" aria-label="Балл каждой смены">'
+    + o.shifts.map((s) => `<li class="daychip${s.remark ? ' daychip--warn' : ''}"><span>${esc(s.at)}</span><b class="num">${s.total}</b></li>`).join('')
+    + '</ul>'
+    + (closed > 1 ? `<p class="trace num">(${totals.join(' + ')}) : ${closed} = <b>${o.value}</b></p>` : '')
+    + remarks.map((t) => `<p class="card__note">${esc(t)}</p>`).join('')
+    + `<p class="card__note">${NO_EFFECT} балл не влияет. Скорость и число доставок в него не входят.</p>`
+    + '</section>';
+}
+
+/** Сравнение только с собой: со своим средним за прошлые недели. */
+export function selfCompare(value: number, average: number | null, closed: number): string {
+  if (average === null) return '';
+  const title = closed === 0 ? `Твоё среднее: ${average}`
+    : value > average ? `Балл смены ${value}: выше твоего среднего`
+      : value === average ? `Балл смены ${value}: как твоё среднее`
+        : `Балл смены ${value}: пока ниже твоего среднего`;
+  return card({
+    id: 'self', tone: 'flat', label: 'Сравнение с собой', title,
+    note: `Твоё среднее за прошлые недели: ${average}. Других курьеров здесь нет.`,
+  });
 }
 
 /**
- * Сравнение только с собой. В полевых исследованиях обратная связь
- * «я против себя» помогала всем и сильнее всего — отстающим, а сравнение
- * с другими помогало сильным и вредило остальным.
+ * Нагрузка и отдых. Единственное место, где приложение просит работать меньше:
+ * после рабочих дней подряд, при большом числе часов за неделю и после длинного дня.
  */
-export function selfCard(score: number, average: number | null): string {
-  if (average === null) return '';
-  return card({
-    tone: 'flat', label: 'Только с собой',
-    title: score > average ? `Балл смены ${score}: выше твоего среднего`
-      : score === average ? `Балл смены ${score}: как твоё среднее`
-        : `Балл смены ${score}: пока ниже твоего среднего`,
-    note: `Твоё среднее за прошлые недели: <b>${average}</b>. Здесь показаны только твои числа.`,
+export function load(l: LoadState, offer: ExitView | null): string {
+  const rows = statList([
+    { k: 'Часов за неделю', v: fmtHalf(l.hours), mood: l.restReason === 'hours' ? 'warn' : undefined },
+    { k: 'Рабочих дней подряд', v: String(l.daysInRow), mood: l.restReason === 'days' ? 'warn' : undefined },
+  ]);
+  const advice: string[] = [];
+  let action = '';
+  if (l.restReason === 'days') {
+    advice.push(`${cap(count(l.daysInRow, 'рабочий день', 'рабочих дня', 'рабочих дней'))} подряд. Пора отдохнуть.`);
+    if (offer) {
+      const which = offer.when === 'today' ? 'сегодняшний' : offer.when === 'tomorrow' ? 'завтрашний' : 'следующий';
+      advice.push(`${cap(which)} выход можно отменить бесплатно в любой момент.`);
+      action = `<button class="btn btn--warn" type="button" data-rest>${icon('moon', 2)}Отменить ${which} выход</button>`;
+    }
+  } else if (l.restReason === 'hours') {
+    advice.push(`${cap(fmtHours(l.hours))} за неделю. Пора отдохнуть.`);
+  }
+  if (l.longDay) advice.push(`${cap(fmtHours(l.longDay.hours))} за день. На сегодня лучше закончить.`);
+
+  const warn = advice.length > 0;
+  return `<section class="card${warn ? ' card--warn' : ' card--flat'}" data-card="load">`
+    + '<h3 class="card__label">Нагрузка и отдых</h3>'
+    + advice.map((t) => `<p class="card__title">${esc(t)}</p>`).join('')
+    + rows
+    + (warn ? '' : `<p class="card__note">После ${REST_DAYS} подряд или ${count(l.maxHours, 'часа', 'часов', 'часов')} за неделю приложение предложит отдохнуть.</p>`)
+    + action
+    + '</section>';
+}
+
+/**
+ * Инцидент: падение или ДТП. Пока курьер не отметил, что в порядке, показан
+ * порядок действий. Инцидент ни на что не влияет, и это сказано прямо.
+ * lifted — события этого дня, снятые без заявки.
+ */
+export function incident(view: IncidentView, lifted: string[]): string {
+  const day = dayName(view.at);
+  const off = lifted.length > 0
+    ? `<p class="card__note"><b>Не учтено без заявки:</b> ${esc(lifted.join(', '))}.</p>`
+    : `<p class="card__note">Жалобы и оценки ниже ${RULES.ratings.lowBelow} за этот день не учитываются. Заявка не нужна.</p>`;
+  const none = '<p class="card__note">На балл, знаки и выходы инцидент не влияет.</p>';
+  if (view.acked) {
+    return '<section class="card card--flat" data-card="incident"><p class="card__label">Инцидент</p>'
+      + `<h3 class="card__title">${esc(day)}: отмечено, что ты в порядке</h3>${off}${none}</section>`;
+  }
+  const steps: [string, string][] = [
+    ['Ты в порядке?', 'Если нет, сначала позвони 112. Заказ подождёт.'],
+    ['Сообщи куратору.', 'Позвони ему или на Горячую линию. Заказ заберёт коллега, клиенту напишет поддержка.'],
+    ['Заказ повреждён?', `Жалобы и оценки ниже ${RULES.ratings.lowBelow} за этот день не учитываются. Заявка не нужна.`],
+  ];
+  return '<section class="card card--warn" data-card="incident"><p class="card__label">Инцидент</p>'
+    + `<h3 class="card__title">${esc(day)}: падение или ДТП</h3>`
+    + '<ol class="steps">'
+    + steps.map(([t, d], i) => `<li class="steps__i"><span class="fix__n num">${i + 1}</span>`
+      + `<span><b>${esc(t)}</b> ${esc(d)}</span></li>`).join('')
+    + '</ol>'
+    + (lifted.length > 0 ? off : '')
+    + none
+    + `<button class="btn btn--ok" type="button" data-ack="${view.index}">${icon('check', 2.5)}Я в порядке</button>`
+    + '</section>';
+}
+
+/** Что подтянуть: только то, что можно оспорить. Заявки, которые ждут куратора, показаны здесь же. */
+export function fixes(items: { title: string; text: string }[], pending: { label: string; at: string }[]): string {
+  if (items.length === 0) return '';
+  return '<section class="card card--warn" data-card="fixes"><p class="card__label">Что подтянуть</p>'
+    + `<h3 class="card__title">${count(items.length, 'пункт', 'пункта', 'пунктов')}</h3>`
+    + '<div class="fix">'
+    + items.map((f, i) => `<div class="fix__i"><span class="fix__n num">${i + 1}</span>`
+      + `<span><b>${esc(f.title)}.</b> ${esc(f.text)}</span></div>`).join('')
+    + '</div>'
+    + pending.map((p) => `<p class="appeal-status">${icon('clock', 2)}`
+      + `<span>${esc(p.label)}, ${esc(low(dayName(p.at)))}: заявка на рассмотрении.</span></p>`).join('')
+    + '<p class="card__note">Уровень и знаки остаются. В понедельник балл смены считается заново.</p>'
+    + '</section>';
+}
+
+/** Постоянный вход в «Не по моей вине»: есть на «Неделе» всегда. */
+export function appealEntry(open: number, pending: number): string {
+  const parts: string[] = [];
+  if (open > 0) parts.push(`Можно указать причину у ${count(open, 'события', 'событий', 'событий')}`);
+  if (pending > 0) parts.push(`На рассмотрении: ${pending}`);
+  return rowLink({
+    attrs: 'data-sheet-open="appeal"', icon: 'shield', id: 'appeal-entry', tone: open > 0 ? 'warn' : undefined,
+    title: 'Не по моей вине',
+    sub: parts.length > 0 ? parts.join('. ') : 'Жалоба, оценка или пропуск записаны не по твоей вине? Укажи причину.',
   });
+}
+
+/** Неделя словами: два предложения сразу, остальное по кнопке «Подробнее». */
+export function summary(lead: string, full: string, open: boolean): string {
+  const more = full.length > lead.length;
+  return '<section class="card card--flat" data-card="summary"><h3 class="card__label">Неделя словами</h3>'
+    + `<p class="summary">${esc(open ? full : lead)}</p>`
+    + (more ? `<button class="more" type="button" data-ui="summary" aria-expanded="${open}">${open ? 'Свернуть' : 'Подробнее'}</button>` : '')
+    + '</section>';
+}
+
+/* ─────────────────────────── ПЕРВЫЕ 30 СМЕН ─────────────────────────── */
+
+export interface Milestone {
+  /** Номер смены, на которой стоит отметка. */
+  at: number;
+  title: string;
+  text: string;
+}
+
+/**
+ * Дорожка первых смен. Отметки стоят на равном расстоянии, флажок «ты здесь»
+ * показывает число закрытых смен. Нажатие на отметку открывает, что на ней происходит.
+ */
+export function firstShifts(o: { done: number; total: number; marks: Milestone[]; open: number }): string {
+  const n = o.marks.length;
+  const center = (i: number): number => ((i + 0.5) / n) * 100;
+  // Где стоит флажок: между соседними отметками, по доле пройденного между ними
+  let pos = center(0) * Math.min(1, o.done / Math.max(1, o.marks[0]?.at ?? 1));
+  for (let i = 0; i < n; i++) {
+    const cur = o.marks[i];
+    const next = o.marks[i + 1];
+    if (o.done >= cur.at) {
+      pos = next && o.done < next.at
+        ? center(i) + ((o.done - cur.at) / (next.at - cur.at)) * (center(i + 1) - center(i))
+        : center(i);
+    }
+  }
+  const shown = o.marks[o.open] ?? o.marks[0];
+  return '<section class="card" data-card="first-shifts">'
+    + `<p class="card__label">Первые ${count(o.total, 'смена', 'смены', 'смен')}</p>`
+    + `<h3 class="card__title">${plural(o.done, 'Закрыта', 'Закрыто', 'Закрыто')} ${count(o.done, 'смена', 'смены', 'смен')} из ${o.total}</h3>`
+    + `<div class="track" style="--pos:${pos.toFixed(1)}%">`
+    + `<span class="track__here num" aria-hidden="true">ты здесь · ${o.done}</span>`
+    + '<span class="track__line" aria-hidden="true"><i></i></span>'
+    + '<div class="track__marks" role="tablist" aria-label="Отметки первых смен">'
+    + o.marks.map((m, i) => {
+      const passed = o.done >= m.at;
+      return `<button class="track__m${passed ? ' is-done' : ''}" type="button" role="tab" data-mark="${i}" `
+        + `aria-selected="${i === o.open}" aria-controls="track-box" `
+        + `aria-label="${m.at}-я смена${passed ? ', пройдена' : ''}">`
+        + `<span class="track__dot">${passed ? icon('check', 3.2) : ''}</span>`
+        + `<span class="track__n num">${m.at}</span></button>`;
+    }).join('')
+    + '</div></div>'
+    + (shown
+      ? `<div class="track__box" id="track-box" role="tabpanel"><b>${esc(shown.title)}</b> ${esc(shown.text)}</div>`
+      : '')
+    + '</section>';
+}
+
+/** Уроки первых смен. Пункт отмечен, когда в журнале есть урок с тем же названием: снять отметку нельзя. */
+export function lessons(items: { done: boolean; text: string }[]): string {
+  const done = items.filter((i) => i.done).length;
+  return '<section class="card" data-card="lessons"><p class="card__label">Уроки первых смен</p>'
+    + '<h3 class="card__title">Что нужно освоить</h3>'
+    + bar(items.length > 0 ? (done / items.length) * 100 : 0, 'Пройдено уроков')
+    + legend(`${done} из ${items.length}`, 'пройденный урок виден в «Событиях»')
+    + '<div class="check">'
+    + items.map((i, idx) => `<button class="check__i${i.done ? ' done' : ''}" type="button" data-check="${idx}" aria-pressed="${i.done}"${i.done ? ' disabled' : ''}>`
+      + `<span class="check__box">${i.done ? icon('check', 3.5) : ''}</span>`
+      + `<span>${esc(i.text)}</span></button>`).join('')
+    + '</div></section>';
+}
+
+/* ─────────────────────────── ПРОГРЕСС ─────────────────────────── */
+
+const levelFrom = (from: number, first: boolean): string => (first ? 'с первой смены' : `с ${from}-й смены`);
+
+/** Текущий уровень. На последнем уровне идти больше некуда, поэтому полосы нет. */
+export function level(l: LevelState): string {
+  const shifts = count(l.done, 'закрытая смена', 'закрытые смены', 'закрытых смен');
+  if (l.next === null || l.need === null || l.left === null) {
+    return card({ id: 'level', tone: 'green', label: 'Уровень', title: l.current.name, big: true, note: `${cap(shifts)}. Это последний уровень.` });
+  }
+  return `<section class="card card--green" data-card="level"><p class="card__label">Уровень</p>`
+    + `<h3 class="card__title card__title--lg">${esc(l.current.name)}</h3>`
+    + bar(l.pct, `До уровня «${l.next.name}»`)
+    + legend(`${l.done} из ${count(l.need, 'смены', 'смен', 'смен')}`, `до следующего ${count(l.left, 'смена', 'смены', 'смен')}`)
+    + `<p class="card__note">Дальше: «${esc(l.next.name)}».</p>`
+    + '</section>';
+}
+
+/** Все уровни по порядку и что даёт каждый. */
+export function levelPerks(currentId: string): string {
+  const now = RULES.levels.findIndex((l) => l.id === currentId);
+  return '<section class="card" data-card="level-perks"><h3 class="card__label">Что даёт уровень</h3><ul class="levels">'
+    + RULES.levels.map((l, i) => {
+      const state = i < now ? 'done' : i === now ? 'now' : '';
+      const pip = state === 'done' ? icon('check', 3.5) : state === 'now' ? '<i></i>' : '';
+      return `<li class="level ${state}"><span class="level__pip">${pip}</span>`
+        + `<span class="level__body"><span class="level__n">${esc(l.name)}${state === 'now' ? ' <em>сейчас</em>' : ''}</span>`
+        + `<span class="level__p">${esc(l.perk ?? 'Первые смены: раннее планирование без условий, сравнения с другими нет.')}</span></span>`
+        + `<span class="level__meta num">${esc(levelFrom(l.from, i === 0))}</span></li>`;
+    }).join('')
+    + '</ul>'
+    + `<p class="card__note">${esc(RULES.levelPerksNote)}</p>`
+    + '<p class="card__note">Уровень считается по всем закрытым сменам. Пропуск, жалоба и инцидент его не понижают.</p>'
+    + '</section>';
+}
+
+/** Четыре шкалы раздела одной таблицей: что считаем, за какой срок и что это даёт. */
+export function scales(rows: { what: string; term: string; gives: string }[]): string {
+  return '<section class="card card--flat" data-card="scales"><h3 class="card__label">Как устроен раздел</h3>'
+    + '<table class="scales"><thead><tr><th scope="col">Что считаем</th><th scope="col">За какой срок</th><th scope="col">Что это даёт</th></tr></thead><tbody>'
+    + rows.map((r) => `<tr><th scope="row">${esc(r.what)}</th><td>${esc(r.term)}</td><td>${esc(r.gives)}</td></tr>`).join('')
+    + '</tbody></table></section>';
+}
+
+/**
+ * Сетка знаков. Полученный знак отмечен галочкой и словом, а не только цветом.
+ * Условие знака открывается по нажатию: open — id раскрытого знака.
+ */
+export function badges(label: string, items: BadgeState[], group: string, open: string | null): string {
+  if (items.length === 0) return '';
+  const shown = items.find((b) => `${group}:${b.id}` === open);
+  let how = '';
+  if (shown) {
+    const tier = shown.tier && shown.earned
+      ? ` Ступень ${shown.tier.reached} из ${shown.tier.of}.${shown.tier.next === null ? '' : ` До следующей: ${shown.tier.total} из ${shown.tier.next}.`}`
+      : '';
+    how = `<div class="badge__how" id="how-${esc(group)}"><b>${esc(shown.name)}.</b> ${esc(shown.how)}`
+      + (shown.earned ? ' <b>Получен.</b> Знак остаётся у тебя.' : ` Сейчас ${shown.done} из ${shown.need}.`)
+      + esc(tier)
+      + (shown.misses > 0 ? ` В счёте замечаний: ${shown.misses}. Со временем они выйдут из счёта, знак не обнуляется.` : '')
+      + '</div>';
+  }
+  return `<section class="card" data-card="badges-${esc(group)}"><h3 class="card__label">${esc(label)}</h3><div class="badges">`
+    + items.map((b) => {
+      const key = `${group}:${b.id}`;
+      const state = b.earned
+        ? (b.tier && b.tier.reached > 1 ? `ступень ${b.tier.reached} из ${b.tier.of}` : 'получен')
+        : `${b.done} из ${b.need}`;
+      return `<button class="badge${b.earned ? '' : ' locked'}" type="button" data-badge="${esc(key)}" `
+        + `aria-expanded="${key === open}" aria-controls="how-${esc(group)}">`
+        + `<span class="badge__ic">${icon(b.icon)}${b.earned ? `<i class="badge__ok">${icon('check', 3.5)}</i>` : ''}</span>`
+        + `<span class="badge__n">${esc(b.name)}</span>`
+        + `<span class="badge__s num">${esc(state)}</span></button>`;
+    }).join('')
+    + `</div>${how}</section>`;
+}
+
+/** Тёплые слова: спасибо коллег и клиентов, комплименты к оценкам. Баллов за них нет. */
+export function praise(items: Praise[], quotes: { from: string; text: string }[]): string {
+  const body = items.length === 0
+    ? '<p class="card__note">Пока нет. Здесь появятся спасибо от коллег и клиентов и комплименты к оценкам.</p>'
+    : '<div class="chips">'
+      + items.map((p) => `<span class="chip">${icon('heart', 2)}${esc(p.label)}<b class="num">× ${p.count}</b></span>`).join('')
+      + '</div>'
+      + quotes.map((q) => `<p class="quote"><b>${esc(q.from)}:</b> «${esc(q.text)}»</p>`).join('')
+      + '<p class="card__note">Баллов за тёплые слова нет. Они идут в знаки и остаются здесь.</p>';
+  return `<section class="card" data-card="praise"><h3 class="card__label">Тёплые слова за неделю</h3>${body}</section>`;
 }
 
 const THIRDS: [Third, string][] = [['top', 'Верхняя треть'], ['mid', 'Средняя треть'], ['low', 'Нижняя треть']];
 
-/** Лига показывает треть, а не место: без имён, своих и чужих. */
-export function thirds(l: LeagueState): string {
-  return '<div class="card" style="padding:12px">'
+/**
+ * Лига, по желанию. Выключена, пока курьер сам её не включит. Включённая
+ * показывает треть: без мест и без имён, своих и чужих.
+ */
+export function league(o: {
+  state: 'rookie' | 'off' | 'on'; league: LeagueState | null; name: string; size: number; rookieShifts: number;
+}): string {
+  const weeks = count(RULES.league.windowWeeks, 'законченную неделю', 'законченные недели', 'законченных недель');
+  const head = '<section class="card card--flat" data-card="league"><p class="card__label">Лига, по желанию</p>';
+  const none = `<p class="card__note">Мест и имён в лиге нет. ${NO_EFFECT} она не влияет.</p>`;
+
+  if (o.state === 'rookie') {
+    return head
+      + '<h3 class="card__title">Пока без сравнения с другими</h3>'
+      + `<p class="card__note">Лигу можно будет включить с ${o.rookieShifts}-й смены, если захочешь.</p></section>`;
+  }
+  if (o.state === 'off' || !o.league) {
+    return head
+      + '<h3 class="card__title">Лига выключена</h3>'
+      + `<p class="card__note">Её можно включить, если хочется сравнить себя с другими. ${esc(o.name)}: ${count(o.size, 'курьер', 'курьера', 'курьеров')} из твоего района на том же транспорте. `
+      + `Сравнивается средний балл смены за ${esc(weeks)}. Видна только твоя треть.</p>`
+      + none
+      + `<button class="btn btn--ok" type="button" data-league>${icon('chart', 2)}Включить лигу</button>`
+      + '</section>';
+  }
+  const l = o.league;
+  const title = l.score === null
+    ? 'Треть появится после первой законченной недели'
+    : `Средний балл смены за ${count(l.weeks, 'неделю', 'недели', 'недель')}: ${l.score}`;
+  const rows = l.third === null ? '' : '<div class="thirds">'
     + THIRDS.map(([id, name], i) => `<div class="rank${id === l.third ? ' me' : ''}">`
       + `<span class="rank__who">${name}</span>`
-      + `<span class="rank__pts">${id === l.third ? 'ты здесь' : count(l.thirds[i], 'курьер', 'курьера', 'курьеров')}</span></div>`).join('')
+      + `<span class="rank__pts num">${id === l.third ? 'ты здесь' : count(l.thirds[i], 'курьер', 'курьера', 'курьеров')}</span></div>`).join('')
     + '</div>';
+  return head
+    + `<h3 class="card__title">${esc(title)}</h3>`
+    + `<p class="card__note">${esc(l.name)}: ${count(l.size, 'курьер', 'курьера', 'курьеров')}. Считаются законченные недели, текущая не входит.</p>`
+    + rows + none
+    + `<button class="btn" type="button" data-league>${icon('x', 2)}Выйти из лиги</button>`
+    + '</section>';
 }
 
-/** Приглашение в лигу. Кнопка, а не настройка по умолчанию: участие — решение курьера. */
-export function leagueInvite(name: string, size: number, weeks: string): string {
-  return '<div class="card"><p class="card__label">По желанию</p>'
-    + '<p class="card__title">Лига выключена</p>'
-    + `<p class="card__note">Лигу можно включить, если хочется сравнить себя с другими. ${esc(name)}: ${count(size, 'курьер', 'курьера', 'курьеров')} того же района `
-    + `и транспорта, счёт ведётся за ${esc(weeks)}. Ты увидишь свою треть, без мест и имён. `
-    + 'На выходы, заказы и оплату лига не влияет.</p>'
-    + `<button class="appeal appeal--ok" type="button" data-league>${icon('chart', 2)}Включить лигу</button>`
-    + '</div>';
+/* ─────────────────────────── КОМАНДА ─────────────────────────── */
+
+/** Цель магазина на неделю: доля заказов без замечаний. Сравнение и текст строятся из одного числа. */
+export function storeGoal(o: { goal: StoreGoal; store: string; rookie: boolean; rookieShifts: number; pct: number }): string {
+  const g = o.goal;
+  const who = o.rookie
+    ? `${o.store}. Считаются заказы курьеров после первых ${count(o.rookieShifts, 'смены', 'смен', 'смен')}.`
+    : `${o.store}. Считаются заказы всех курьеров магазина.`;
+  return `<section class="card card--green" data-card="store-goal"><p class="card__label">Цель магазина на неделю</p>`
+    + `<h3 class="card__title">${g.targetPct}% заказов без замечаний</h3>`
+    + bar(o.pct, 'Цель магазина')
+    + legend(`${g.clean} из ${count(g.all, 'заказа', 'заказов', 'заказов')}`, g.reached ? `${g.pctText}%: цель выполнена` : `${g.pctText}%, нужно ${g.targetPct}%`)
+    + `<p class="card__note">${esc(who)}</p>`
+    + `<p class="reward">${icon('spark', 2)}<span>${g.reached ? 'Цель выполнена: завтрак для команды в понедельник.' : 'Если цель будет выполнена: завтрак для команды в понедельник.'} Пример; решает компания.</span></p>`
+    + '</section>';
 }
 
-export function leagueLeave(): string {
-  return '<div class="card card--flat"><p class="card__label">Участие</p>'
-    + '<p class="card__note" style="margin-top:6px">Выйти можно в любой момент. Лига ни на что не влияет.</p>'
-    + `<button class="appeal" type="button" data-league>${icon('x', 2)}Выйти из лиги</button>`
-    + '</div>';
+/** Наставник новичка: к кому идти с вопросом в первые смены. */
+export function mentor(o: { name: string; role: string; initial: string; note: string }): string {
+  return '<section class="card" data-card="mentor"><p class="card__label">Твой наставник</p>'
+    + `<div class="mentor"><span class="mentor__av" aria-hidden="true">${esc(o.initial)}</span>`
+    + `<div><h3 class="mentor__n">${esc(o.name)}</h3><p class="mentor__r">${esc(o.role)}</p></div>`
+    + `<button class="mentor__btn" type="button" data-call aria-label="Позвонить наставнику">${icon('phone', 2)}</button></div>`
+    + `<p class="card__note">${esc(o.note)}</p></section>`;
 }
 
-export function stats(label: string, items: { k: string; v: string }[], noteText?: string, trace?: string): string {
-  return `<div class="card"><p class="card__label">${esc(label)}</p>`
-    + '<ul class="stat-list" style="margin-top:12px">'
-    + items.map((s) => `<li class="stat"><span class="stat__k">${esc(s.k)}</span>`
-      + `<span class="stat__line"></span><span class="stat__v num">${esc(s.v)}</span></li>`).join('')
-    + '</ul>'
-    + (noteText ? `<p class="card__note">${esc(noteText)}</p>` : '')
-    + (trace ? `<p class="trace">${trace}</p>` : '')
-    + '</div>';
-}
+/* ─────────────────────────── СОБЫТИЯ ─────────────────────────── */
 
-export function unlock(state: AccessState['state'], title: string, sub: string): string {
-  const paused = state === 'paused';
-  return `<div class="unlock${paused ? ' unlock--warn' : ''}"><span class="unlock__ic">${icon(paused ? 'locked' : 'lock', 2)}</span>`
-    + `<div><p class="unlock__t">${esc(title)}</p><p class="unlock__s">${esc(sub)}</p></div></div>`;
+/** Вымышленный номер заказа: по нему отличают два одинаковых события одного дня. */
+const ORDER_BASE = 4100;
+const orderNo = (index: number): string => `заказ № ${ORDER_BASE + index}`;
+
+/** К чему относится спорное событие: выход этого дня или заказ с номером. */
+const refOf = (d: Disputable): string =>
+  (d.kind === 'slot' ? `${dayName(d.at)}, выход` : `${dayName(d.at)}, ${orderNo(d.index)}`);
+
+/** Выделение строки. Раннее планирование бывает и хорошей новостью, и предупреждением. */
+function kindClass(e: FeedEntry): string {
+  switch (e.kind) {
+    case 'excused': return ' feed__i--void';
+    case 'kudos': return ' feed__i--warm';
+    case 'badge': case 'level': return ' feed__i--win';
+    case 'access': return e.icon === 'locked' ? ' feed__i--warn' : ' feed__i--win';
+    case 'rest': return ' feed__i--warn';
+    default: return '';
+  }
 }
 
 /**
- * Пауза раннего планирования с путём назад. Срок восстановления виден сразу,
- * а запись о пропуске можно оспорить.
+ * События недели по дням, новые сверху. У строки стоит её вклад в балл.
+ * Снятое событие зачёркнуто, у спорного есть вход в «Не по моей вине».
+ * limit — сколько последних дней показать; остальные открывает кнопка «Вся неделя».
  */
-export function recover(a: AccessState): string {
-  // Полоса не доходит до конца, пока порог не достигнут
-  const pct = Math.min(99, Math.floor(((a.pct ?? 0) / a.thresholdPct) * 100));
-  return '<div class="card card--warn"><p class="card__label">Как вернуть раннее планирование</p>'
-    + `<p class="card__title">Ещё ${count(a.toRecover, 'выход', 'выхода', 'выходов')} без пропуска</p>`
-    + bar(pct, 'warn')
-    + `<div class="bar-legend"><span class="num">${a.pct}% сейчас</span><span class="num">порог ${a.thresholdPct}%</span></div>`
-    + `<p class="card__note">Пауза временная: доля считается за ${count(RULES.reliability.windowWeeks, 'неделю', 'недели', 'недель')}, и старые пропуски выходят из счёта. `
-    + 'Если пропуск записан по ошибке или у него была причина, отметь это.</p>'
-    + `<button class="appeal" type="button" data-sheet-open="appeal">${icon('alert', 2)}Не по моей вине</button>`
-    + '</div>';
+export function feed(o: {
+  items: FeedEntry[]; isNew: (row: FeedEntry) => boolean; limit: number | null;
+  rows: Disputable[]; appeals: Appeal[];
+}): string {
+  if (o.items.length === 0) {
+    return card({ id: 'feed-empty', tone: 'flat', label: 'События', note: 'Пока пусто. События появятся после первой смены.' });
+  }
+
+  const days: { at: string; rows: FeedEntry[] }[] = [];
+  for (const e of o.items) {
+    const day = days.find((d) => d.at === e.at);
+    if (day) day.rows.push(e);
+    else days.push({ at: e.at, rows: [e] });
+  }
+  days.sort((a, b) => dayIndex(b.at) - dayIndex(a.at));
+  const shown = o.limit === null ? days : days.slice(0, o.limit);
+
+  const row = (e: FeedEntry): string => {
+    const dispute = e.index === undefined ? undefined : o.rows.find((d) => d.index === e.index);
+    const filed = e.index === undefined ? undefined : o.appeals.find((a) => a.index === e.index);
+    const voided = e.kind === 'excused';
+
+    let value = '';
+    if (e.kind === 'points') {
+      // Баллы только прибавляются: у строки либо вклад, либо ноль
+      value = `<span class="feed__d${e.delta > 0 ? '' : ' feed__d--zero'} num">${plus(e.delta)}</span>`;
+    }
+
+    let action = '';
+    if (dispute && dispute.excused === undefined) {
+      if (filed?.status === 'pending') {
+        action = `<span class="feed__state">${icon('clock', 2)}На рассмотрении</span>`;
+      } else if (filed?.status === 'declined') {
+        action = `<span class="feed__state">${icon('x', 2)}Отказано: ${esc(filed.reply ?? '')} Не согласен — напиши на Горячую линию.</span>`;
+      } else if (e.disputable) {
+        action = `<button class="feed__btn" type="button" data-dispute="${dispute.index}">Не по моей вине</button>`;
+      }
+    }
+    const ref = dispute && dispute.kind !== 'slot' ? `<span class="feed__sub num">${esc(cap(orderNo(dispute.index)))}</span>` : '';
+    const title = `${esc(e.text)}${e.count > 1 ? ` <em>× ${e.count}</em>` : ''}`;
+
+    return `<li class="feed__i${kindClass(e)}${o.isNew(e) ? ' feed__i--new' : ''}">`
+      + `<span class="feed__ic">${icon(e.icon)}</span>`
+      + '<span class="feed__body">'
+      + `<span class="feed__t">${voided ? `<s>${title}</s>` : title}${o.isNew(e) ? '<span class="sr"> (новое)</span>' : ''}</span>`
+      + ref
+      + (e.detail ? `<span class="feed__sub">${esc(e.detail)}</span>` : '')
+      + action
+      + '</span>' + value + '</li>';
+  };
+
+  return shown.map((d) => `<section class="card" data-card="feed-${esc(d.at)}"><h3 class="card__label">${esc(dayName(d.at))}</h3><ul class="feed">`
+    + d.rows.map(row).join('')
+    + '</ul></section>').join('')
+    + (days.length > shown.length
+      ? `<button class="more more--wide" type="button" data-ui="feed" aria-expanded="false">Вся неделя · ещё ${count(days.length - shown.length, 'день', 'дня', 'дней')}</button>`
+      : '');
 }
 
-/**
- * Выходы следующей недели: только день и время, без календарных чисел.
- * «Выбрать» и «Твой» — настоящие кнопки: выбор хранится и переживает перезагрузку.
- * Часть выходов открывается раньше, остальные всем одновременно.
- */
-export function slots(label: string, rows: SlotView[]): string {
-  return `<div class="card card--flat"><p class="card__label">${esc(label)}</p><div style="margin-top:12px">`
-    + rows.map((r) => {
-      const control = r.state === 'taken'
-        ? '<span class="slot__pill slot__pill--muted">Занят</span>'
-        : r.state === 'later'
-          ? `<span class="slot__pill slot__pill--muted">${r.opens ? `с ${esc(r.opens.day.toLowerCase())} ${esc(r.opens.time)}` : 'позже'}</span>`
-          : r.state === 'hold'
-            ? '<span class="slot__pill slot__pill--muted">Пауза</span>'
-            : r.state === 'mine'
-              ? `<button class="slot__pill slot__pill--mine" type="button" data-slot="${esc(r.day)}" aria-label="Отпустить выход ${esc(onDay(r.day))}">${icon('check', 3)}Твой</button>`
-              : `<button class="slot__pill" type="button" data-slot="${esc(r.day)}" aria-label="Запланировать выход ${esc(onDay(r.day))}">Выбрать</button>`;
-      return `<div class="slot${r.state === 'taken' ? ' taken' : ''}">`
-        + `<span class="slot__day"><span class="slot__d1">${esc(r.day)}</span></span>`
-        + `<span class="slot__time"><span class="num">${esc(r.time)}</span><br>`
-        + `<span class="slot__tag">${r.early ? 'ранний' : 'общий'}</span></span>`
-        + control + '</div>';
-    }).join('')
-    + '</div></div>';
-}
-
-/* ─────────────────────────── ВЫХОДЫ ЭТОЙ НЕДЕЛИ ─────────────────────────── */
+/* ─────────────────────────── ВЫХОДЫ ─────────────────────────── */
 
 const EXIT_STATE: Record<ExitStatus, string> = {
   planned: 'Запланирован',
   confirmed: 'Подтверждён',
-  handing: 'Передаётся: коллеги видят выход',
-  handed: 'Взял коллега. В надёжности не учитывается',
+  handing: 'Передаётся коллеге',
+  handed: 'Взял коллега',
   cancelled: 'Отменён бесплатно',
-  late: 'Отменён позже срока: половина пропуска',
+  late: 'Отменён позже срока',
   attended: 'Отработан',
   missed: 'Пропущен',
 };
@@ -264,240 +656,452 @@ const EXIT_STATE: Record<ExitStatus, string> = {
 const exitWhen = (e: ExitView): string =>
   (e.when === 'today' ? 'сегодня' : e.when === 'tomorrow' ? `завтра, ${onDay(e.at)}` : onDay(e.at));
 
-/** Чем обернётся отмена сейчас: одна фраза из срока и правил. */
-function cancelLine(e: ExitView): string {
-  const weight = RULES.reliability.lateCancelWeight;
-  const late = `отмена считается как ${weight === 0.5 ? 'половина' : fmtHalf(weight)} пропуска`;
-  if (e.cancel === 'free' && e.deadline) return `Бесплатно отменить можно ${onDay(e.deadline.day)} до ${e.deadline.time}.`;
-  if (e.cancel === 'rest') return `После ${count(RULES.load.restAfterDays, 'рабочего дня', 'рабочих дней', 'рабочих дней')} подряд отмена бесплатная.`;
-  if (e.cancel === 'late') return `Срок бесплатной отмены прошёл: сейчас ${late}. Передача коллеге бесплатная.`;
-  return '';
+/** Чем обернётся отмена сейчас: фразы из срока и правил. */
+function cancelLines(e: ExitView): string[] {
+  if (e.cancel === 'free' && e.deadline) return [`Бесплатно отменить можно ${onDay(e.deadline.day)} до ${e.deadline.time}.`];
+  if (e.cancel === 'rest') return [`После ${REST_DAYS} подряд отмена бесплатная.`];
+  if (e.cancel === 'late') return ['Срок бесплатной отмены прошёл.', `Отмена сейчас считается как ${LATE_WEIGHT}.`, 'Передать коллеге можно без пропуска.'];
+  return [];
 }
 
-/** Три действия с выходом: подтвердить, передать коллеге, отменить. */
-function exitActions(e: ExitView): string {
-  return '<div class="sim__row" style="margin-top:12px">'
-    + (e.status === 'confirmed' ? '' : `<button class="ev" type="button" data-exit-confirm="${esc(e.at)}">Подтверждаю</button>`)
-    + (e.status === 'handing' ? '' : `<button class="ev" type="button" data-exit-hand="${esc(e.at)}">Передать коллеге</button>`)
-    + `<button class="ev ev--ghost" type="button" data-exit-cancel="${esc(e.at)}">Отменить</button>`
-    + '</div>';
+/**
+ * Состояние раннего планирования одной карточкой: открыто или на паузе,
+ * запасной пропуск, пауза после причины «Заболел» и путь назад.
+ */
+export function planning(a: AccessState, rookie: boolean): string {
+  const paused = a.state === 'paused';
+  const lines: string[] = [];
+  if (!rookie && a.spare.text) lines.push(a.spare.text);
+  if (paused) lines.push(`Вернётся через ${count(a.toRecover, 'выход', 'выхода', 'выходов')} без пропуска.`);
+
+  return `<section class="unlock${paused ? ' unlock--warn' : ''}" data-card="planning">`
+    + `<span class="unlock__ic">${icon(paused ? 'locked' : 'lock', 2)}</span>`
+    + `<div class="unlock__body"><h3 class="unlock__t">${esc(a.title)}</h3>`
+    + `<p class="unlock__s">${esc(a.sub)}</p>`
+    + lines.map((t) => `<p class="unlock__s unlock__s--b">${esc(t)}</p>`).join('')
+    + (a.warning ? `<p class="unlock__s unlock__s--b">${esc(a.warning)}</p>` : '')
+    + (paused ? `<button class="btn btn--warn" type="button" data-sheet-open="appeal">${icon('shield', 2)}Не по моей вине</button>` : '')
+    + '</div></section>'
+    + (a.hold
+      ? `<section class="unlock unlock--warn" data-card="hold"><span class="unlock__ic">${icon('moon', 2)}</span>`
+        + `<div class="unlock__body"><h3 class="unlock__t">Планирование новых выходов приостановлено</h3>`
+        + `<p class="unlock__s">${esc(a.hold.text)} Уже запланированные выходы остаются за тобой.</p></div></section>`
+      : '');
 }
 
-/** Ближайший выход со сроком бесплатной отмены и тремя действиями. */
-export function exitCard(e: ExitView | null): string {
+/** Вместо раннего планирования: курьеру партнёра выходы назначает его компания, у штатного график по договору. */
+export function assigned(category: Exclude<Category, 'self'>): string {
+  const partner = category === 'partner';
+  return '<section class="unlock unlock--off" data-card="planning">'
+    + `<span class="unlock__ic">${icon('calendar', 2)}</span>`
+    + `<div class="unlock__body"><h3 class="unlock__t">${partner ? 'Выходы тебе назначает твоя компания' : 'График по трудовому договору'}</h3>`
+    + `<p class="unlock__s">${partner
+      ? 'Раннего планирования нет. Надёжность выходов показана справочно.'
+      : 'Выходы стоят в графике. Раннего планирования нет, надёжность выходов показана справочно.'}</p>`
+    + '</div></section>';
+}
+
+/**
+ * Ближайший выход: когда, что с ним, срок бесплатной отмены и три действия.
+ * Напоминание встроено в эту же карточку. Курьер партнёра и штатный выход
+ * только подтверждают: отмену и замену они согласуют там, где им ставят выходы.
+ */
+export function exitCard(o: {
+  exit: ExitView | null; others: ExitView[]; remind: ReminderKind | null; hours: number; category: Category;
+}): string {
+  const list = o.others.length === 0 ? '' : '<p class="card__sub">Ещё на этой неделе</p><ul class="stat-list">'
+    + o.others.map((e) => `<li class="stat"><span class="stat__k num">${esc(dayName(e.at))}, ${esc(e.time)}</span>`
+      + `<span class="stat__line"></span><span class="stat__v">${esc(low(EXIT_STATE[e.status]))}</span></li>`).join('')
+    + '</ul>';
+
+  const e = o.exit;
   if (!e) {
-    return card({ tone: 'flat', label: 'Ближайший выход', title: 'На этой неделе выходов больше нет' });
+    return '<section class="card card--flat" data-card="next-exit"><p class="card__label">Ближайший выход</p>'
+      + `<h3 class="card__title">На этой неделе выходов больше нет</h3>${list}</section>`;
   }
-  return '<div class="card"><p class="card__label">Ближайший выход</p>'
-    + `<p class="card__title">${esc(cap(exitWhen(e)))}, <span class="num">${esc(e.time)}</span></p>`
-    + `<p class="card__note">${esc(EXIT_STATE[e.status])}. ${esc(cancelLine(e))}</p>`
-    + exitActions(e)
-    + '</div>';
+
+  const head = o.remind === 'hours' ? `Напоминание: до выхода ${count(o.hours, 'час', 'часа', 'часов')}`
+    : o.remind === 'day' ? 'Напоминание: завтра выход' : 'Ближайший выход';
+  const self = o.category === 'self';
+  const lines = self ? cancelLines(e) : [o.category === 'partner'
+    ? 'Отмену или замену согласуй со своей компанией.'
+    : 'Перенос согласуй с куратором.'];
+  if (e.status === 'handing') lines.unshift('Выход видят курьеры магазина. Пока его не взяли, он остаётся за тобой.');
+  if (o.remind) lines.unshift('Всё в силе?');
+
+  return `<section class="card${o.remind ? ' card--green' : ''}" data-card="next-exit"><p class="card__label">${esc(head)}</p>`
+    + `<h3 class="card__title">${esc(cap(exitWhen(e)))}, <span class="num">${esc(e.time)}</span></h3>`
+    + `<p class="pill pill--${e.status === 'confirmed' ? 'ok' : e.status === 'handing' ? 'warn' : 'plain'}">${esc(EXIT_STATE[e.status])}</p>`
+    + `<p class="card__note">${esc(lines.join(' '))}</p>`
+    + '<div class="actions">'
+    + (e.status === 'confirmed' ? '' : `<button class="btn btn--ok" type="button" data-exit-confirm="${esc(e.at)}">Подтверждаю</button>`)
+    + (self && e.status !== 'handing' ? `<button class="btn" type="button" data-exit-hand="${esc(e.at)}">Передать коллеге</button>` : '')
+    + (self ? `<button class="btn" type="button" data-exit-cancel="${esc(e.at)}">Отменить</button>` : '')
+    + '</div>'
+    + list
+    + '</section>';
 }
 
-/** Все запланированные выходы остатка недели с их состоянием. */
-export function weekExits(items: ExitView[]): string {
-  if (items.length === 0) return '';
-  return '<div class="card card--flat"><p class="card__label">Эта неделя</p><ul class="stat-list" style="margin-top:12px">'
-    + items.map((e) => `<li class="stat"><span class="stat__k">${esc(e.at)}, ${esc(e.time)}</span>`
-      + `<span class="stat__line"></span><span class="stat__v">${esc(EXIT_STATE[e.status].split(/[.:]/)[0])}</span></li>`).join('')
-    + '</ul></div>';
-}
-
-/** Напоминание о выходе: приходит до начала смены, действия те же, что в карточке выхода. */
-export function reminder(kind: ReminderKind, e: ExitView, hours: number): string {
-  const title = kind === 'hours'
-    ? `До выхода ${count(hours, 'час', 'часа', 'часов')}: ${e.time}`
-    : `Завтра выход: ${e.time}`;
-  return '<div class="card card--green"><p class="card__label">Напоминание</p>'
-    + `<p class="card__title">${esc(title)}</p>`
-    + `<p class="card__note">Всё в силе? ${esc(cancelLine(e))}</p>`
-    + exitActions(e)
-    + '</div>';
-}
-
-/** Вопрос перед отменой выхода или отказом от выхода следующей недели. */
-export function askCard(ask: Ask, exit: ExitView | null, paused: boolean): string {
-  const text = ask.kind === 'cancel'
-    ? `Отменить выход ${exit ? onDay(exit.at) : ''}? ${exit ? cancelLine(exit) : ''}`
-    : `Отпустить выход ${onDay(ask.day)}? ${paused
-      ? 'Раннее планирование на паузе: снова выбрать его получится, когда откроются общие выходы.'
-      : 'Его сможет выбрать другой курьер.'}`;
-  return '<div class="card card--warn" role="alertdialog" aria-label="Подтверждение">'
-    + `<p class="card__title">${esc(text)}</p>`
-    + '<div class="sim__row" style="margin-top:12px">'
-    + `<button class="ev" type="button" data-ask-yes>${ask.kind === 'cancel' ? 'Отменить выход' : 'Отпустить'}</button>`
-    + '<button class="ev ev--ghost" type="button" data-ask-no>Оставить</button>'
+/** Напоминание о выходе на остальных экранах: узкая полоса над экраном. */
+export function reminderBar(kind: ReminderKind, e: ExitView, hours: number, screen: string): string {
+  const text = kind === 'hours'
+    ? `До выхода ${count(hours, 'час', 'часа', 'часов')}: сегодня, ${e.time}. Всё в силе?`
+    : `Завтра выход: ${onDay(e.at)}, ${e.time}. Всё в силе?`;
+  return '<div class="remind" role="status" data-card="reminder">'
+    + `<p class="remind__t">${icon('bell', 2)}<span class="num">${esc(text)}</span></p>`
+    + '<div class="actions">'
+    + (e.status === 'confirmed' ? '' : `<button class="btn btn--ok" type="button" data-exit-confirm="${esc(e.at)}">Подтверждаю</button>`)
+    + `<button class="btn" type="button" data-screen="${esc(screen)}">К выходу</button>`
     + '</div></div>';
 }
 
-export function fixes(
-  items: { title: string; text: string }[], noteText: string,
-  appeal?: string, filed?: { label: string; at: string; reason: string }[],
-): string {
-  return '<div class="card card--warn"><p class="card__label">Что подтянуть</p>'
-    + `<p class="card__title">${count(items.length, 'вещь', 'вещи', 'вещей')}, ${plural(items.length, 'поправимая', 'все поправимые', 'все поправимые')}</p>`
-    + '<div class="fix">'
-    + items.map((f, i) => `<div class="fix__i"><span class="fix__n num">${i + 1}</span>`
-      + `<span><b>${esc(f.title)}.</b> ${esc(f.text)}</span></div>`).join('')
+/**
+ * Выходы следующей недели: только день и время, без календарных чисел.
+ * Метка говорит, когда выход открывается: по раннему планированию или сразу для всех.
+ */
+export function nextWeek(rows: SlotView[]): string {
+  return '<section class="card card--flat" data-card="next-week"><h3 class="card__label">Следующая неделя</h3><ul class="slots">'
+    + rows.map((r) => {
+      const control = r.state === 'taken'
+        ? '<span class="slot__pill slot__pill--muted">Занят</span>'
+        : r.state === 'later'
+          ? `<span class="slot__pill slot__pill--muted num">${r.opens ? `с ${esc(r.opens.day.toLowerCase())} ${esc(r.opens.time)}` : 'позже'}</span>`
+          : r.state === 'hold'
+            ? '<span class="slot__pill slot__pill--muted">Пауза</span>'
+            : r.state === 'mine'
+              ? `<button class="slot__pill slot__pill--mine" type="button" data-slot="${esc(r.day)}" aria-label="Выход ${esc(onDay(r.day))} запланирован. Отказаться">${icon('check', 3)}Запланирован</button>`
+              : `<button class="slot__pill" type="button" data-slot="${esc(r.day)}" aria-label="Запланировать выход ${esc(onDay(r.day))}">Запланировать</button>`;
+      return `<li class="slot${r.state === 'taken' ? ' taken' : ''}">`
+        + `<span class="slot__day">${esc(r.day)}</span>`
+        + `<span class="slot__time"><span class="num">${esc(r.time)}</span>`
+        + `<span class="slot__tag">${r.early ? 'раннее планирование' : 'для всех'}</span></span>`
+        + control + '</li>';
+    }).join('')
+    + '</ul></section>';
+}
+
+/** Три строки надёжности и вход в шторку «Как считается». */
+export function reliability(a: AccessState, category: Category): string {
+  const self = category === 'self';
+  const pct = a.pct === null ? '—' : self ? `${a.pct}%, нужно ${a.thresholdPct}%` : `${a.pct}%`;
+  return '<section class="card" data-card="reliability"><h3 class="card__label">Надёжность выходов</h3>'
+    + statList([
+      { k: `Запланировано за ${WINDOW}`, v: fmtHalf(a.booked) },
+      { k: 'Отработано', v: fmtHalf(a.kept) },
+      { k: 'Надёжность', v: pct, mood: !self || a.pct === null ? undefined : a.state === 'paused' ? 'warn' : 'good' },
+    ])
+    + (self ? '' : `<p class="card__note">Справочно. ${NO_EFFECT} не влияет.</p>`)
+    + `<button class="more more--wide" type="button" data-sheet-open="reliability">${icon('info', 2)}Как считается</button>`
+    + '</section>';
+}
+
+/* ─────────────────────────── ШТОРКИ ─────────────────────────── */
+
+/** Общая рамка шторки: заголовок и кнопка «Закрыть» вверху, под ними содержимое. */
+function sheet(title: string, body: string, kind: string): string {
+  return '<div class="sheet-back" data-sheet-close></div>'
+    + `<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1" data-sheet="${esc(kind)}">`
+    + '<div class="sheet__head">'
+    + `<h2 class="sheet__title" id="sheet-title">${esc(title)}</h2>`
+    + `<button class="sheet__x" type="button" data-sheet-close aria-label="Закрыть">${icon('x', 2.2)}</button>`
     + '</div>'
-    + `<p class="card__note">${esc(noteText)}</p>`
-    + (filed && filed.length > 0
-      ? filed.map((f) => `<p class="appeal-status">${icon('clock', 2)}`
-        + `<span>«${esc(f.label)}» (${esc(f.at)}) у куратора: ${esc(low(f.reason))}. ${esc(APPEAL_TERM.charAt(0).toUpperCase() + APPEAL_TERM.slice(1))}.</span></p>`).join('')
-      : '')
-    + (appeal ? `<button class="appeal" type="button" data-sheet-open="appeal">${icon('alert', 2)}${esc(appeal)}</button>` : '')
-    + '</div>';
+    + `<div class="sheet__body">${body}</div>`
+    + '</section>';
 }
 
-/* ─────────────────────────── НАГРУЗКА И ИНЦИДЕНТ ─────────────────────────── */
+const rule = (k: string, v: string): string =>
+  `<div class="rules__row"><span>${esc(k)}</span><b class="num">${esc(v)}</b></div>`;
+const rulesBlock = (title: string, body: string): string =>
+  `<section class="rules"><h3 class="rules__h">${esc(title)}</h3>${body}</section>`;
+const text = (t: string): string => `<p class="card__note">${esc(t)}</p>`;
 
-/**
- * Карточки нагрузки. Только они просят работать меньше: после рабочих дней
- * подряд, при потолке часов за неделю и после длинного дня.
- */
-export function rest(load: LoadState, offer: ExitView | null): string {
-  const parts: string[] = [];
-  const week = `${fmtHours(load.hours)} за неделю, потолок ${load.maxHours}.`;
-  if (load.restReason === 'days') {
-    // Кнопка есть, только когда есть что отменить: ближайший выход, отмена которого сейчас бесплатная
-    const which = offer?.when === 'today' ? 'Сегодняшний' : 'Завтрашний';
-    parts.push('<div class="card card--warn"><p class="card__label">Нагрузка</p>'
-      + `<p class="card__title">${count(load.daysInRow, 'день', 'дня', 'дней')} подряд</p>`
-      + `<p class="card__note">${esc(week)} Пора отдохнуть.${offer ? ` ${which} выход можно отменить бесплатно.` : ''}</p>`
-      + (offer ? `<button class="appeal" type="button" data-rest>${icon('moon', 2)}Отменить ${which.toLowerCase()} выход</button>` : '')
-      + '</div>');
-  } else if (load.restReason === 'hours') {
-    parts.push('<div class="card card--warn"><p class="card__label">Нагрузка</p>'
-      + `<p class="card__title">${esc(fmtHours(load.hours))} за неделю</p>`
-      + `<p class="card__note">Потолок недели ${load.maxHours} часов. Пора отдохнуть.</p>`
-      + '</div>');
-  }
-  if (load.longDay) {
-    parts.push('<div class="card card--warn"><p class="card__label">Нагрузка</p>'
-      + `<p class="card__title">${esc(fmtHours(load.longDay.hours))} за день</p>`
-      + '<p class="card__note">На сегодня лучше закончить.</p></div>');
-  }
-  return parts.join('');
+/** Условие знака с числами из правила. */
+function badgeHow(b: BadgeRule): string {
+  const values: Record<string, number> = { need: b.need, size: b.window?.size ?? b.need };
+  (b.tiers ?? []).forEach((t, i) => { values[`tier${i + 1}`] = t; });
+  return fill(b.how, values);
 }
 
-/**
- * Порядок действий после падения или ДТП. Показывается, пока курьер
- * не отметил, что в порядке. Инцидент ни на что не влияет, и это сказано
- * прямо, чтобы о нём не было причин молчать.
- */
-export function incident(at: string, acked: boolean, index: number): string {
-  const lifted = 'Жалобы и оценки ниже четырёх за этот день не учитываются без заявки.';
-  if (acked) {
-    return '<div class="card card--flat"><p class="card__label">Инцидент</p>'
-      + `<p class="card__title">${esc(dayName(at))}: отмечен, ты в порядке</p>`
-      + `<p class="card__note">Инцидент ни на что не влияет. ${lifted}</p></div>`;
-  }
-  const steps = [
-    ['Ты в порядке?', 'Если нет, сначала позвони 112. Заказ подождёт.'],
-    ['Сообщи куратору', 'Позвони куратору или на Горячую линию. Заказ заберёт коллега, клиенту напишет поддержка.'],
-    ['Заказ повреждён?', `Отметь это в приложении. ${lifted}`],
-  ];
-  return '<div class="card card--warn"><p class="card__label">После инцидента</p>'
-    + `<p class="card__title">${esc(dayName(at))}: падение или ДТП</p>`
-    + '<ol class="steps">'
-    + steps.map(([t, d], i) => `<li class="steps__i"><span class="fix__n num">${i + 1}</span>`
-      + `<span><b>${esc(t)}</b> ${esc(d)}</span></li>`).join('')
-    + '</ol>'
-    + '<p class="card__note">Инцидент ни на что не влияет: ни на балл, ни на знаки, ни на выходы.</p>'
-    + `<button class="appeal appeal--ok" type="button" data-ack="${index}">${icon('check', 2.5)}Я в порядке</button>`
-    + '</div>';
+const BUCKET_NAME: Record<BucketId, string> = { shifts: 'Смена', ratings: 'Оценки клиентов', tare: 'Тара' };
+
+/** Сколько даёт часть балла за одну смену: наибольшее по строкам таблицы, у оценок — потолок. */
+export function bucketMax(bucket: BucketId): number {
+  if (bucket === 'ratings') return RULES.score.ratingCap;
+  return Math.max(0, ...RULES.points.filter((p) => p.bucket === bucket).map((p) => p.add));
 }
 
-/* ─────────────────────────── ОБЖАЛОВАНИЕ ─────────────────────────── */
+export const bucketName = (bucket: BucketId): string => BUCKET_NAME[bucket];
 
-/** Кто подтверждает причину: подпись в списке причин и в правилах. */
+/** Кто подтверждает причину: подпись в правилах. */
 const CHECK_NAME = { system: 'система', curator: 'куратор', none: 'сразу' } as const;
 
 /**
- * Шторка «не по моей вине». Заявка сама ничего не меняет: меняет решение,
- * и оно приходит как пометка в журнале. Причину «Заболел» приложение принимает
- * сразу. Причину, которую подтверждает система, она сверяет со своими данными
- * за этот день, а без совпадения передаёт заявку куратору. Куратор может
- * согласиться или отказать с письменной причиной.
+ * Правила целиком: всё, что считает раздел, с числами из rules.ts.
+ * История изменений подписана как пример и стоит в конце.
  */
-export function appealSheet(
-  items: Disputable[], appeals: Appeal[], picked: number | null,
-  found: (index: number, reason: ExcuseId) => string | null,
-): string {
-  const reasonLabel = (id: string): string => RULES.excuses.find((x) => x.id === id)?.label ?? id;
+export function rulesSheet(category: Category): string {
+  const self = category === 'self';
+  const first = count(RULES.levels[1]?.from ?? 0, 'смена', 'смены', 'смен');
+  const days = (n: number): string => count(n, 'день', 'дня', 'дней');
 
-  const rows = items.length === 0
-    ? '<p class="card__note">На этой неделе нет жалоб, оценок 1–2 и пропусков.</p>'
-    : items.map((d) => {
-      const filed = appeals.find((a) => a.index === d.index);
+  // Строки с баллами по частям; оценки без баллов собраны в одну строку
+  const points = (Object.keys(BUCKET_NAME) as BucketId[]).map((b) => {
+    const rows = RULES.points.filter((p) => p.bucket === b);
+    const paid = rows.filter((p) => p.add > 0).map((p) => rule(p.label, plus(p.add)));
+    const free = rows.filter((p) => p.add === 0);
+    const zero = b === 'ratings' && free.length > 1
+      ? [rule(`Оценка ${Math.max(...free.map((p) => Number(p.match?.stars ?? 0)))} и ниже`, '0')]
+      : free.map((p) => rule(p.label, '0'));
+    const limit = b === 'ratings' ? [rule('Оценки за одну смену, не больше', plus(RULES.score.ratingCap))] : [];
+    return `<p class="rules__sub">${esc(BUCKET_NAME[b])}</p>${[...paid, ...zero, ...limit].join('')}`;
+  }).join('');
+
+  const noPoints = RULES.points.filter((p) => !p.bucket && ['helped', 'mentored', 'kudos', 'training', 'pdd_test'].includes(p.on))
+    .map((p) => low(p.label)).join(', ');
+
+  const excusesByKind: [string, string][] = [
+    ['Жалоба на повреждение', excusesFor('damage').map((x) => x.label).join('; ')],
+    ['Другая жалоба и оценка 1–' + RULES.ratings.disputableUpTo, excusesFor('order').map((x) => x.label).join('; ')],
+    ['Пропущенный выход и поздняя отмена', excusesFor('slot').map((x) => x.label).join('; ')],
+  ];
+
+  const versions = [...new Set(RULES.changes.map((c) => c.version))];
+
+  const body = `<p class="sheet__for">Правила для: <b>${esc(RULES_FOR[category])}</b></p>`
+    + `<p class="sheet__lead">О любом изменении правил сообщаем не позже чем за ${days(RULES.noticeDays)} до начала.</p>`
+
+    + rulesBlock('Балл смены', points
+      + text(`Одна закрытая смена даёт до ${RULES.score.max} баллов. Балл смены — это среднее за закрытые смены недели.`)
+      + text('Смена с замечанием — это замечание магазина при закрытии или учтённая жалоба за этот день. Жалоба на опоздание не учитывается.')
+      + text(`Худшая оценка недели ниже ${RULES.ratings.dropWorstBelow} не учитывается. Баллы только прибавляются.`)
+      + text(`Баллов не дают: ${noPoints}. Они идут в знаки и в «Тёплые слова».`)
+      + text(`${NO_EFFECT} балл смены не влияет.`))
+
+    + rulesBlock('Уровни', RULES.levels.map((l, i) => rule(l.name, levelFrom(l.from, i === 0))).join('')
+      + RULES.levels.filter((l) => l.perk).map((l) => `<div class="rules__change"><span class="rules__date">${esc(l.name)}</span>`
+        + `<span>${esc(l.perk ?? '')}</span></div>`).join('')
+      + text(RULES.levelPerksNote)
+      + text(`Уровень считается по всем закрытым сменам. Первые ${first} — уровень «${RULES.levels[0].name}». Пропуск, жалоба и инцидент уровень не понижают.`))
+
+    + rulesBlock('Знаки', RULES.badges.map((b) => `<div class="rules__change"><span class="rules__date">${esc(b.name)}</span>`
+      + `<span>${esc(badgeHow(b))}</span></div>`).join('')
+      + `<p class="rules__sub">В первые ${esc(first)}</p>`
+      + RULES.rookieBadges.filter((b) => !RULES.badges.some((m) => m.id === b.id)).map((b) => `<div class="rules__change"><span class="rules__date">${esc(b.name)}</span>`
+        + `<span>${esc(badgeHow(b))}</span></div>`).join('')
+      + text('Полученный знак остаётся навсегда. Знаки не обнуляются. Знака «без происшествий» нет.'))
+
+    + rulesBlock('Надёжность выходов', rule(`Доля отработанных выходов от запланированных, за ${WINDOW}`, 'в процентах')
+      + rule('Отмена ' + FREE_CANCEL, 'бесплатная, не учитывается')
+      + rule('Поздняя отмена', LATE_WEIGHT)
+      + rule('Пропущенный выход', 'пропуск')
+      + rule('Выход передан коллеге, и коллега его взял', 'не учитывается')
+      + (RULES.load.freeCancelAfterRest ? rule(`Отмена следующего выхода после ${REST_DAYS} подряд`, 'бесплатная в любой момент') : '')
+      + text('Считается одно: отработан ли запланированный выход. Процент округляется вниз.')
+      + (self ? '' : text(`Для этой категории надёжность показана справочно. ${NO_EFFECT} не влияет.`)))
+
+    + (self
+      ? rulesBlock('Раннее планирование', rule('Открыто при надёжности выходов не ниже', `${R.thresholdPct}%`)
+        + rule(`Запасной пропуск за ${WINDOW}`, count(R.spareMisses, 'пропуск', 'пропуска', 'пропусков'))
+        + rule('Ранние выходы открываются', `${onDay(R.earlyOpens.day)} в ${R.earlyOpens.time}`)
+        + rule('Остальные выходы открываются всем', `${onDay(R.generalOpens.day)} в ${R.generalOpens.time}`)
+        + rule('Доля ранних выходов', `${R.earlySharePct}%`)
+        + rule(`Первые ${first}`, 'открыто без условий')
+        + rule(`Предупреждение новичку о надёжности`, `с ${R.rookieWarnFrom}-й смены`)
+        + rule('После причины «Заболел» планирование новых выходов приостановлено', `на ${days(R.sickHoldDays)}`)
+        + text('Запасной пропуск: один пропуск раннее планирование не останавливает. Порог одинаковый для всех.')
+        + text('Пауза временная: старые пропуски выходят из расчёта. На заказы и оплату пауза не влияет.'))
+      : rulesBlock('Планирование выходов', text(category === 'partner'
+        ? 'Выходы тебе назначает твоя компания. Раннего планирования нет.'
+        : 'График задаёт трудовой договор. Раннего планирования нет.')))
+
+    + rulesBlock('Отдых', rule('Приложение предложит отдохнуть после рабочих дней подряд', String(RULES.load.restAfterDays))
+      + rule('Или после часов за неделю', String(RULES.load.maxWeekHours))
+      + rule('Напомнит о перерыве, если смена длится часов', `от ${RULES.load.breakAfterHours}`)
+      + rule('Посоветует закончить, если за день часов', `от ${RULES.load.stopAfterHours}`)
+      + text('Рабочий день — это день с закрытой сменой или доставкой.'))
+
+    + rulesBlock('Не по моей вине', RULES.excuses.map((x) => `<div class="rules__row"><span>${esc(x.label)}</span><b class="rules__who">${CHECK_NAME[x.check]}</b></div>`).join('')
+      + text('«Система» сверяет причину со своими данными за этот день. Если данных нет, заявку смотрит куратор.')
+      + text(`${APPEAL_TERM} Пока ответа нет, событие учитывается как раньше.`)
+      + text('Куратор может отказать только с письменной причиной. Не согласен — напиши на Горячую линию.')
+      + text(`Жалобы и оценки ниже ${RULES.ratings.lowBelow} за день инцидента не учитываются без заявки.`)
+      + excusesByKind.map(([k, v]) => `<div class="rules__change"><span class="rules__date">${esc(k)}</span><span>${esc(v)}.</span></div>`).join('')
+      + (category === 'partner' ? text('Решения о сменах и оплате принимает твоя компания.') : ''))
+
+    + rulesBlock('Цель магазина', rule('Заказов без замечаний за неделю, не меньше', `${RULES.team.targetPct}%`)
+      + text(`Заказы первых ${count(RULES.levels[1]?.from ?? 0, 'смены', 'смен', 'смен')} в цель не входят. Число заказов не считается.`))
+
+    + (self
+      ? rulesBlock('Лига, по желанию', rule('Включает и выключает', 'сам курьер')
+        + rule('Что сравнивается', `средний балл смены за ${count(RULES.league.windowWeeks, 'законченную неделю', 'законченные недели', 'законченных недель')}`)
+        + rule('Что видно', 'только своя треть')
+        + text(`Мест и имён нет. ${NO_EFFECT} лига не влияет. Первые ${first} лиги нет.`))
+      : rulesBlock('Лига', text('Для этой категории лиги нет.')))
+
+    + rulesBlock('Чего в правилах нет', '<ul class="rules__none">'
+      + ['Скорости доставки, времени в пути и числа заказов.',
+        'Вычетов: баллы только прибавляются.',
+        'Знаков и серий, которые обнуляются.',
+        `Влияния балла, уровня, знаков и лиги на выходы, заказы и оплату.`,
+        'Последствий за инцидент.',
+        'Решений о блокировке без человека.'].map((t) => `<li>${esc(t)}</li>`).join('')
+      + '</ul>')
+
+    + rulesBlock(RULES.changesLabel, versions.map((v) => `<p class="rules__sub">Версия ${esc(v)} · объявлено за ${days(RULES.noticeDays)} до начала</p>`
+      + '<ul class="rules__none">'
+      + RULES.changes.filter((c) => c.version === v).map((c) => `<li>${esc(c.text)}</li>`).join('')
+      + '</ul>').join(''));
+
+  return sheet(`Правила · версия ${RULES.version}`, body, 'rules');
+}
+
+/** Как считается надёжность выходов: числа курьера и правило простыми строками. */
+export function reliabilitySheet(a: AccessState, category: Category, rookieShifts: number): string {
+  const self = category === 'self';
+  const now = a.pct === null
+    ? 'Запланированных выходов пока не было.'
+    : `Отработано ${fmtHalf(a.kept)} из ${fmtHalf(a.booked)} запланированных выходов за ${WINDOW}: ${a.pct}%.`;
+  const body = `<p class="sheet__lead">${esc(now)}</p>`
+    + rulesBlock('Что входит в расчёт', rule('Выход отработан', 'идёт в плюс')
+      + rule('Отмена ' + FREE_CANCEL, 'не учитывается')
+      + rule('Поздняя отмена', LATE_WEIGHT)
+      + rule('Пропущенный выход', 'пропуск')
+      + rule('Выход взял коллега', 'не учитывается')
+      + (RULES.load.freeCancelAfterRest ? rule(`Отмена после ${REST_DAYS} подряд`, 'не учитывается') : '')
+      + text('Процент округляется вниз. Оценки, жалобы и балл смены сюда не входят.'))
+    + (self
+      ? rulesBlock('Раннее планирование', rule('Нужна надёжность не ниже', `${a.thresholdPct}%`)
+        + rule(`Запасной пропуск за ${WINDOW}`, count(a.spare.total, 'пропуск', 'пропуска', 'пропусков'))
+        + rule('Ранние выходы открываются', `${onDay(R.earlyOpens.day)} в ${R.earlyOpens.time}`)
+        + rule('Остальные выходы открываются всем', `${onDay(R.generalOpens.day)} в ${R.generalOpens.time}`)
+        + rule(`Первые ${count(rookieShifts, 'смена', 'смены', 'смен')}`, 'открыто без условий')
+        + text('Порог одинаковый для всех. Пауза временная: старые пропуски выходят из расчёта.')
+        + text('На заказы и оплату пауза не влияет.'))
+      : rulesBlock('Для твоей категории', text(`Надёжность показана справочно. ${NO_EFFECT} не влияет.`)))
+    + rulesBlock('Когда пропуск не считается', text('Выход отменила компания. Сбой приложения. Штормовое предупреждение. Инцидент. Болезнь, справка не нужна.')
+      + text('Укажи причину в «Не по моей вине».')
+      + `<button class="btn btn--warn" type="button" data-sheet-open="appeal">${icon('shield', 2)}Не по моей вине</button>`);
+  return sheet('Как считается надёжность', body, 'reliability');
+}
+
+/**
+ * Шторка «Не по моей вине». Заявка сама ничего не меняет: меняет решение.
+ * Причину «Заболел» приложение принимает сразу. Причину, которую подтверждает
+ * система, она сверяет со своими данными за этот день, а без совпадения
+ * передаёт заявку куратору. Куратор может согласиться или отказать с письменной причиной.
+ */
+export function appealSheet(o: {
+  items: Disputable[]; appeals: Appeal[]; picked: number | null; category: Category;
+}): string {
+  const reasonLabel = (id: string): string => RULES.excuses.find((x) => x.id === id)?.label ?? id;
+  const state = (cls: string, ic: string, t: string): string =>
+    `<span class="dispute__state${cls}">${icon(ic, 2)}${esc(t)}</span>`;
+
+  const rows = o.items.length === 0
+    ? `<p class="card__note">На этой неделе нет жалоб, оценок 1–${RULES.ratings.disputableUpTo} и пропусков.</p>`
+    : o.items.map((d) => {
+      const filed = o.appeals.find((a) => a.index === d.index);
       const head = `<span class="dispute__body"><span class="dispute__t">${esc(d.label)}</span>`
-        + `<span class="dispute__m">${esc(dayName(d.at))}${d.excused === undefined ? ` · ${esc(d.effect)}` : ''}</span></span>`
-        + (d.note && d.excused === undefined ? `<span class="dispute__why">${esc(d.note)}</span>` : '');
-      const said = filed?.note ? ` Твоё пояснение: «${esc(filed.note)}».` : '';
+        + `<span class="dispute__m num">${esc(refOf(d))}</span>`
+        + (d.excused === undefined ? `<span class="dispute__m">${esc(cap(d.effect))}</span>` : '')
+        + '</span>';
+      const said = filed?.note ? `<span class="dispute__why">Твоё пояснение: «${esc(filed.note)}»</span>` : '';
 
       if (d.excused !== undefined) {
-        const rule = RULES.excuses.find((x) => x.id === d.excused);
-        // Причину системы подтверждают её данные за этот день: они и названы
-        const data = filed?.found ?? (rule?.check === 'system' ? found(d.index, d.excused) : null);
-        const who = rule?.check === 'none' ? esc(cap(rule.proof))
-          : data !== null ? `Подтверждено: ${esc(data)}` : 'Решение куратора: не по вине курьера';
-        return `<div class="dispute dispute--done">${head}`
-          + `<span class="dispute__state dispute__state--ok">${icon('shield', 2)}Не учтено</span>`
-          + `<span class="dispute__why">${esc(reasonLabel(d.excused))}. ${who}.${said}</span>`
-          + '</div>';
+        const label = reasonLabel(d.excused);
+        if (filed?.by === 'system') {
+          return `<div class="dispute dispute--done">${head}${state(' dispute__state--ok', 'check', 'Подтверждено')}`
+            + `<span class="dispute__why">${esc(label)}. Подтверждено: ${esc(filed.found ?? 'данные системы')}. Событие не учитывается.</span>${said}</div>`;
+        }
+        if (filed?.by === 'curator') {
+          return `<div class="dispute dispute--done">${head}${state(' dispute__state--ok', 'check', 'Подтверждено')}`
+            + `<span class="dispute__why">${esc(label)}. Куратор подтвердил: не по твоей вине. Событие не учитывается.</span>${said}</div>`;
+        }
+        const why = filed?.by === 'rule'
+          ? `${label}: ${excuseRule(d.excused)?.proof ?? ''}.`
+          : d.excused === 'incident' ? 'Инцидент в этот день. Снято без заявки.' : `${label}.`;
+        return `<div class="dispute dispute--done">${head}${state(' dispute__state--ok', 'shield', 'Не учтено')}`
+          + `<span class="dispute__why">${esc(why)}</span>${said}</div>`;
       }
       if (filed?.status === 'declined') {
-        return `<div class="dispute dispute--filed">${head}`
-          + `<span class="dispute__state">${icon('x', 2)}Отказано</span>`
-          + `<span class="dispute__why">${esc(reasonLabel(filed.reason))}. Отказано: ${esc(filed.reply ?? '')} `
-          + `Не согласен — напиши на Горячую линию.${said}</span>`
-          + '</div>';
+        return `<div class="dispute dispute--filed">${head}${state('', 'x', 'Отказано')}`
+          + `<span class="dispute__why">${esc(reasonLabel(filed.reason))}. Отказано: ${esc(filed.reply ?? '')}</span>`
+          + '<span class="dispute__why">Не согласен — напиши на Горячую линию.</span>'
+          + `${said}</div>`;
       }
       if (filed) {
-        const missed = filed.missed
-          ? `Система не нашла ${esc(filed.missed)}. Заявка передана куратору: ${esc(APPEAL_TERM)}.`
-          : `Проверяет куратор: ${esc(APPEAL_TERM)}.`;
-        return `<div class="dispute dispute--filed">${head}`
-          + `<span class="dispute__state">${icon('clock', 2)}На рассмотрении</span>`
-          + `<span class="dispute__why">${esc(reasonLabel(filed.reason))}. ${missed}${said}</span>`
-          + '</div>';
+        const where = filed.missed
+          ? `Система не нашла ${filed.missed}. Заявка передана куратору.`
+          : 'Заявка у куратора.';
+        return `<div class="dispute dispute--filed">${head}${state('', 'clock', 'На рассмотрении')}`
+          + `<span class="dispute__why">${esc(reasonLabel(filed.reason))}. ${esc(where)} ${esc(APPEAL_TERM)}</span>${said}</div>`;
       }
-      if (picked === d.index) {
+      if (o.picked === d.index) {
         return `<div class="dispute dispute--open">${head}`
+          + (d.note ? `<span class="dispute__why">${esc(d.note)}</span>` : '')
           + '<p class="dispute__ask">Что случилось?</p>'
           + '<div class="reasons">'
           + excusesFor(d.kind).map((x) => (x.id === 'other'
             // У причины «Другое» пояснение обязательно: без него куратору нечего проверять
-            ? `<div class="reason"><span class="reason__t">${esc(x.label)}</span>`
-              + `<span class="reason__p">${esc(x.proof)}</span>`
-              + `<textarea class="reason__note" rows="2" maxlength="${NOTE_MAX}" data-note="${d.index}" `
-              + `aria-label="Что случилось, до ${NOTE_MAX} знаков" placeholder="Напиши, что случилось"></textarea>`
-              + `<button class="ev" type="button" data-reason="other" data-index="${d.index}">Отправить куратору</button></div>`
+            ? `<div class="reason reason--other"><label class="reason__t" for="note-${d.index}">${esc(x.label)}</label>`
+              + `<span class="reason__p">${esc(cap(x.proof))}</span>`
+              + `<textarea class="reason__note" id="note-${d.index}" rows="2" maxlength="${NOTE_MAX}" data-note="${d.index}" `
+              + `placeholder="Напиши, что случилось. До ${NOTE_MAX} знаков"></textarea>`
+              + `<button class="btn btn--ok" type="button" data-reason="other" data-index="${d.index}">Отправить куратору</button></div>`
             : `<button class="reason" type="button" data-reason="${x.id}" data-index="${d.index}">`
               + `<span class="reason__t">${esc(x.label)}</span>`
-              + `<span class="reason__p">${x.check === 'system' ? `проверит система ${esc(x.proof)}` : esc(x.proof)}</span></button>`)).join('')
+              + `<span class="reason__p">${esc(cap(x.check === 'system' ? `проверит система ${x.proof}` : x.proof))}</span></button>`)).join('')
           + '</div>'
-          + `<button class="ev ev--ghost" type="button" data-pick="${d.index}">Отмена</button>`
+          + `<button class="btn" type="button" data-pick="${d.index}">Свернуть</button>`
           + '</div>';
       }
       return `<div class="dispute">${head}`
-        + `<button class="ev" type="button" data-pick="${d.index}">Не по моей вине</button>`
+        + (d.note ? `<span class="dispute__why">${esc(d.note)}</span>` : '')
+        + `<button class="btn btn--warn" type="button" data-pick="${d.index}">Указать причину</button>`
         + '</div>';
     }).join('');
 
-  return '<div class="sheet-back" data-sheet-close></div>'
-    + '<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1">'
-    + '<div class="sheet__grip" aria-hidden="true"></div>'
-    + '<h2 class="sheet__title" id="sheet-title">Не по моей вине</h2>'
-    + '<p class="sheet__lead">Выбери событие и укажи причину. Часть причин система проверяет сама по своим данным за этот день. '
-    + `Если данных нет, заявку смотрит куратор: ${esc(APPEAL_TERM)}. До решения ничего не меняется.</p>`
+  const body = '<p class="sheet__lead">Выбери событие и причину. Часть причин система сверяет со своими данными и подтверждает сразу. '
+    + `Остальные смотрит куратор. ${esc(APPEAL_TERM)} Пока ответа нет, событие учитывается как раньше.</p>`
+    + (o.category === 'partner' ? '<p class="sheet__for">Решения о сменах и оплате принимает твоя компания.</p>' : '')
     + `<div class="sheet__list">${rows}</div>`
-    + '<p class="note-chip">' + icon('info', 2)
-    + '<span>Событие остаётся в журнале с причиной, но больше не учитывается. '
-    + 'Балл смены, знаки и надёжность выходов пересчитываются сами.</span></p>'
-    + '<button class="ev sheet__close" type="button" data-sheet-close>Закрыть</button>'
-    + '</section>';
+    + note('Событие остаётся в «Событиях» с причиной, но больше не учитывается. Балл смены, знаки и надёжность пересчитываются сами.');
+  return sheet('Не по моей вине', body, 'appeal');
+}
+
+/**
+ * Вопрос перед действием с выходом: отмена, передача коллеге или отказ
+ * от выхода следующей недели. Курьер видит последствие до того, как нажмёт.
+ */
+export function askSheet(o: { ask: Ask; exit: ExitView | null; slot: SlotView | null; paused: boolean }): string {
+  const actions = (yes: string, extra = ''): string => '<div class="actions actions--sheet">'
+    + `<button class="btn btn--ok" type="button" data-ask-yes>${esc(yes)}</button>${extra}`
+    + '<button class="btn" type="button" data-ask-no>Оставить как есть</button></div>';
+  const what = (e: ExitView | null): string =>
+    (e ? `<p class="sheet__lead num"><b>${esc(cap(exitWhen(e)))}, ${esc(e.time)}</b></p>` : '');
+
+  if (o.ask.kind === 'hand') {
+    return sheet('Передать выход коллеге?', what(o.exit)
+      + text('Выход увидят курьеры магазина.')
+      + text('Когда коллега его возьмёт, выход снимется с тебя без пропуска.')
+      + text('Пока выход не взяли, он остаётся за тобой.')
+      + actions('Передать коллеге'), 'ask');
+  }
+  if (o.ask.kind === 'cancel') {
+    const late = o.exit?.cancel === 'late';
+    const hand = late && o.exit && o.exit.status !== 'handing'
+      ? `<button class="btn" type="button" data-exit-hand="${esc(o.exit.at)}">Передать коллеге</button>` : '';
+    return sheet('Отменить выход?', what(o.exit)
+      + (o.exit ? cancelLines(o.exit).map(text).join('') : '')
+      + (late ? '' : text('В надёжности выходов такая отмена не учитывается.'))
+      + actions('Отменить выход', hand), 'ask');
+  }
+  const s = o.slot;
+  return sheet('Отказаться от выхода?', (s ? `<p class="sheet__lead num"><b>${esc(cap(onDay(s.day)))} на следующей неделе, ${esc(s.time)}</b></p>` : '')
+    + text('Выход сможет запланировать другой курьер.')
+    + (o.paused ? text('Раннее планирование на паузе: снова запланировать этот выход получится, когда выходы откроются всем.') : '')
+    + text('В надёжности выходов это не учитывается.')
+    + actions('Отказаться от выхода'), 'ask');
 }
 
 /* ─────────────────────────── КУРАТОР ─────────────────────────── */
@@ -531,210 +1135,25 @@ export function curatorCard(queue: QueueItem[], stats: AppealStats, declining: s
         + DECLINE_TEMPLATES.map((t, i) => `<button class="reason" type="button" data-template="${i}" data-for="${esc(q.id)}">`
           + `<span class="reason__p">${esc(t)}</span></button>`).join('')
         + '</div>'
-        + `<button class="ev" type="button" data-decline-send="${esc(q.id)}">Отказать</button>`
-        + '<button class="ev ev--ghost" type="button" data-decline-open="">Назад</button>'
+        + `<button class="btn btn--warn" type="button" data-decline-send="${esc(q.id)}">Отказать</button>`
+        + '<button class="btn" type="button" data-decline-open="">Назад</button>'
         + '</div>';
     }
     return `<div class="dispute dispute--filed">${head}`
       + `<span class="dispute__state">${icon('clock', 2)}${esc(cap(wait))}</span>`
-      + `<button class="ev" type="button" data-approve="${esc(q.id)}">Не по вине курьера</button>`
-      + `<button class="ev ev--ghost" type="button" data-decline-open="${esc(q.id)}">Отказать</button>`
+      + `<button class="btn btn--ok" type="button" data-approve="${esc(q.id)}">Не по вине курьера</button>`
+      + `<button class="btn" type="button" data-decline-open="${esc(q.id)}">Отказать</button>`
       + '</div>';
   };
 
-  return '<div class="card"><p class="card__label">Куратор · пример</p>'
-    + '<p class="card__title">Заявки магазина</p>'
-    + '<ul class="stat-list" style="margin-top:12px">'
-    + `<li class="stat"><span class="stat__k">Обращений за месяц</span><span class="stat__line"></span><span class="stat__v num">${stats.month}</span></li>`
-    + `<li class="stat"><span class="stat__k">Решено в пользу курьера</span><span class="stat__line"></span><span class="stat__v num">${stats.upheld}</span></li>`
-    + `<li class="stat"><span class="stat__k">Средний срок ответа, дней</span><span class="stat__line"></span><span class="stat__v num">${esc(stats.avgText)}</span></li>`
-    + '</ul>'
+  return '<section class="card"><p class="card__label">Куратор · пример</p>'
+    + '<h3 class="card__title">Заявки магазина</h3>'
+    + statList([
+      { k: 'Обращений за месяц', v: String(stats.month) },
+      { k: 'Решено в пользу курьера', v: String(stats.upheld) },
+      { k: 'Средний срок ответа, дней', v: stats.avgText },
+    ])
     + `<p class="card__note">Цель ответа: ${count(RULES.appeals.targetDays, 'рабочий день', 'рабочих дня', 'рабочих дней')}, предел ${count(RULES.appeals.maxDays, 'день', 'дня', 'дней')}. Решение сразу видно курьеру.</p>`
-    + `<div class="sheet__list" style="margin-top:12px">${queue.map(row).join('')}</div>`
-    + '</div>';
-}
-
-/* ─────────────────────────── ПРАВИЛА ─────────────────────────── */
-
-const BUCKET_NAME: Record<BucketId, string> = {
-  shifts: 'Смена', ratings: 'Оценки клиентов', tare: 'Возврат тары',
-};
-
-/**
- * Правила целиком, с историей изменений. Всё, что считает движок, курьер
- * может прочитать здесь до того, как это скажется на его неделе.
- */
-export function rulesSheet(): string {
-  const r = RULES.reliability;
-  const first = count(RULES.levels[1]?.from ?? 0, 'смена', 'смены', 'смен');
-  const weeks = count(r.windowWeeks, 'неделю', 'недели', 'недель');
-  const row = (k: string, v: string, cls = ''): string =>
-    `<div class="rules__row"><span>${esc(k)}</span><b class="${cls}">${esc(v)}</b></div>`;
-
-  const byBucket = (Object.keys(BUCKET_NAME) as BucketId[]).map((b) =>
-    `<p class="rules__h">${esc(BUCKET_NAME[b])}</p>`
-    + RULES.points.filter((p) => p.bucket === b).map((p) => row(p.label, signed(p.add), 'num')).join(''));
-
-  const announced = `объявлено за ${count(RULES.noticeDays, 'день', 'дня', 'дней')} до начала`;
-
-  return '<div class="sheet-back" data-sheet-close></div>'
-    + '<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1">'
-    + '<div class="sheet__grip" aria-hidden="true"></div>'
-    + `<h2 class="sheet__title" id="sheet-title">Правила · версия ${esc(RULES.version)}</h2>`
-    + '<p class="sheet__lead">Здесь всё, что считает раздел. '
-    + `Об изменениях сообщаем не позже чем за ${count(RULES.noticeDays, 'день', 'дня', 'дней')} до начала.</p>`
-
-    + `<div class="rules"><p class="rules__h">${esc(RULES.changesLabel)}</p>`
-    + RULES.changes.map((c) => `<div class="rules__change"><span class="rules__date num">v${esc(c.version)} · ${esc(announced)}</span>`
-      + `<span>${esc(c.text)}</span></div>`).join('')
-    + '</div>'
-
-    + `<div class="rules"><p class="rules__h">Балл смены</p>${byBucket.join('')}`
-    + `<p class="card__note">Одна закрытая смена даёт до ${RULES.score.max} баллов. За оценки не больше ${signed(RULES.score.ratingCap)} за смену. `
-    + 'Балл смены равен среднему за закрытые смены недели. Жалоба баллов не снимает, но смена этого дня считается с замечанием. '
-    + `Худшая оценка недели ниже ${RULES.ratings.dropWorstBelow} не учитывается. Балл не влияет на выходы, заказы и оплату.</p></div>`
-
-    + '<div class="rules"><p class="rules__h">Уровни</p>'
-    + RULES.levels.map((l, i) => row(l.name, i === 0 ? 'с первой смены' : `с ${l.from}-й смены`, 'num')).join('')
-    + `<p class="card__note">Стаж считается по всем закрытым сменам. Режим новичка длится первые ${esc(first)}. Пропуск, жалоба и инцидент уровень не понижают.</p></div>`
-
-    + '<div class="rules"><p class="rules__h">Что даёт уровень</p>'
-    + RULES.levels.filter((l) => l.perk).map((l) => `<div class="rules__change"><span class="rules__date">${esc(l.name)}</span>`
-      + `<span>${esc(l.perk ?? '')}</span></div>`).join('')
-    + `<p class="card__note">${esc(RULES.levelPerksNote)}</p></div>`
-
-    + '<div class="rules"><p class="rules__h">Раннее планирование выходов</p>'
-    + row(`Отработано запланированных выходов за ${weeks}, не меньше`, `${r.thresholdPct}%`, 'num')
-    + row(`Запасной пропуск за ${weeks}`, count(r.spareMisses, 'пропуск', 'пропуска', 'пропусков'), 'num')
-    + row('Отмена бесплатная, если до выхода не меньше', count(r.freeCancelHours, 'часа', 'часов', 'часов'), 'num')
-    + row('Отмена позже срока', `${fmtHalf(r.lateCancelWeight)} пропуска`, 'num')
-    + (RULES.load.freeCancelAfterRest
-      ? row(`Отмена следующего выхода после ${count(RULES.load.restAfterDays, 'рабочего дня', 'рабочих дней', 'рабочих дней')} подряд`, 'бесплатно в любой момент')
-      : '')
-    + row('Ранние выходы открываются', `${onDay(r.earlyOpens.day)} в ${r.earlyOpens.time}`)
-    + row('Общие выходы открываются', `${onDay(r.generalOpens.day)} в ${r.generalOpens.time}`)
-    + row('Доля выходов, доступных раньше', `${r.earlySharePct}%`, 'num')
-    + row('Новичкам раннее планирование открыто первые', first, 'num')
-    + row('Пауза планирования после причины «Заболел»', count(r.sickHoldDays, 'день', 'дня', 'дней'), 'num')
-    + '<p class="card__note">Учитывается только то, отработан ли выход, который ты сам запланировал. Порог одинаковый для всех. '
-    + 'Переданный коллеге выход в счёт не входит. Пауза временная, запись о пропуске можно оспорить.</p></div>'
-
-    + '<div class="rules"><p class="rules__h">Не по моей вине</p>'
-    + RULES.excuses.map((x) => row(x.label, CHECK_NAME[x.check], 'rules__who')).join('')
-    + '<p class="card__note">Событие остаётся в журнале с причиной и не учитывается. «Система» значит, что причина сверяется с данными за этот день. '
-    + `«Куратор» значит, что решение принимает человек: ${esc(APPEAL_TERM)}. Отказ приходит с письменной причиной. `
-    + `Жалобы и оценки ниже ${RULES.ratings.lowBelow} за день инцидента не учитываются без заявки.</p></div>`
-
-    + '<div class="rules"><p class="rules__h">Цель магазина</p>'
-    + row('Заказов без замечаний за неделю, не меньше', `${RULES.team.targetPct}%`, 'num')
-    + '</div>'
-
-    + '<div class="rules"><p class="rules__h">Лига (по желанию)</p>'
-    + row('Включается', 'самим курьером')
-    + row('Счёт', `за ${count(RULES.league.windowWeeks, 'законченную неделю', 'законченные недели', 'законченных недель')}`)
-    + row('Что видно', 'только треть')
-    + '<p class="card__note">В лиге нет мест и имён. На выходы, заказы и оплату она не влияет. Выйти можно в любой момент.</p></div>'
-
-    + '<div class="rules"><p class="rules__h">Нагрузка</p>'
-    + row('Часов в неделю, с которых приложение предложит отдохнуть', String(RULES.load.maxWeekHours), 'num')
-    + row('Рабочих дней подряд, после которых приложение предложит отдохнуть', String(RULES.load.restAfterDays), 'num')
-    + row('Часов в смене, после которых приложение напомнит о перерыве', String(RULES.load.breakAfterHours), 'num')
-    + row('Часов за день, после которых лучше закончить', String(RULES.load.stopAfterHours), 'num')
-    + '</div>'
-
-    + '<div class="rules"><p class="rules__h">Чего в правилах нет</p>'
-    + '<div class="rules__none"><span>Скорости доставки, времени в пути и числа заказов за смену: их нет в баллах, знаках, жалобах и комплиментах.</span>'
-    + '<span>Знаков и серий, которые обнуляются. Знака «без происшествий».</span>'
-    + '<span>Баллов за сам выход. Пропущенный выход баллов не снимает.</span>'
-    + '<span>Влияния балла, уровня, знаков и лиги на выходы, заказы и оплату.</span>'
-    + '<span>Последствий за инцидент.</span>'
-    + '<span>Решений о блокировке без человека.</span>'
-    + '<span>Игровых уведомлений во время движения.</span></div></div>'
-
-    + '<button class="ev sheet__close" type="button" data-sheet-close>Закрыть</button>'
+    + `<div class="sheet__list">${queue.map(row).join('')}</div>`
     + '</section>';
-}
-
-/** Ближайшие пороги: ради чего имеет смысл следующая смена. */
-export function nudges(items: Nudge[]): string {
-  if (items.length === 0) return '';
-  return '<div class="card"><p class="card__label">Скоро</p><div class="nudges">'
-    + items.map((n) => '<div class="nudge">'
-      + `<span class="nudge__ic">${icon(n.icon)}</span>`
-      + `<div class="nudge__body"><p class="nudge__t">${esc(n.text)}</p>`
-      + `<p class="nudge__d">${esc(n.detail)}</p>${bar(n.pct)}</div></div>`).join('')
-    + '</div></div>';
-}
-
-/** Выделение строки ленты. Раннее окно бывает и хорошей новостью, и предупреждением. */
-function kindClass(e: FeedEntry): string {
-  switch (e.kind) {
-    case 'excused': return ' feed__i--void';
-    case 'kudos': return ' feed__i--warm';
-    case 'badge': case 'level': return ' feed__i--win';
-    case 'access': return e.icon === 'locked' ? ' feed__i--warn' : ' feed__i--win';
-    case 'rest': return ' feed__i--warn';
-    default: return '';
-  }
-}
-
-/**
- * Лента, сгруппированная по дням. Вехи — знак, уровень, раннее планирование —
- * выделены: ради них лента и нужна. Записи одного дня собраны в одну карточку,
- * даже если между ними в журнале стоит запись о выходе другого дня.
- * isNew говорит, какие записи появились с прошлого просмотра.
- */
-export function feed(items: FeedEntry[], isNew: (row: FeedEntry) => boolean): string {
-  if (items.length === 0) {
-    return card({ label: 'Лента', note: 'Пока пусто. События появятся здесь после первой смены.' });
-  }
-
-  const days: { at: string; rows: FeedEntry[] }[] = [];
-  for (const e of items) {
-    const day = days.find((d) => d.at === e.at);
-    if (day) day.rows.push(e);
-    else days.push({ at: e.at, rows: [e] });
-  }
-  days.sort((a, b) => dayIndex(b.at) - dayIndex(a.at));
-
-  return days.map((d) => '<div class="card"><p class="card__label">'
-    + `${esc(dayName(d.at))}</p><div class="feed">`
-    + d.rows.map((e) => {
-      let val = '';
-      if (e.kind === 'points') {
-        // Баллы только прибавляются: у строки либо вклад, либо ноль
-        val = `<span class="feed__d${e.delta > 0 ? '' : ' feed__d--zero'}">${e.delta > 0 ? signed(e.delta) : '0'}</span>`;
-      }
-      return `<div class="feed__i${kindClass(e)}${isNew(e) ? ' feed__i--new' : ''}">`
-        + `<span class="feed__ic">${icon(e.icon)}</span>`
-        + '<span class="feed__body">'
-        + `<span class="feed__t">${esc(e.text)}${e.count > 1 ? ` <em>× ${e.count}</em>` : ''}</span>`
-        + (e.detail ? `<span class="feed__sub">${esc(e.detail)}</span>` : '')
-        + '</span>' + val + '</div>';
-    }).join('')
-    + '</div></div>').join('');
-}
-
-export function mentor(opts: { name: string; role: string; initial: string; note: string }): string {
-  return '<div class="card"><p class="card__label">Твой наставник</p>'
-    + `<div class="mentor"><span class="mentor__av">${esc(opts.initial)}</span>`
-    + `<div><p class="mentor__n">${esc(opts.name)}</p><p class="mentor__r">${esc(opts.role)}</p></div>`
-    + `<button class="mentor__btn" type="button" data-call aria-label="Позвонить наставнику">${icon('phone', 2)}</button></div>`
-    + `<p class="card__note">${esc(opts.note)}</p></div>`;
-}
-
-export function checklist(opts: {
-  label: string; title: string; right: string; items: { done: boolean; text: string }[];
-}): string {
-  const done = opts.items.filter((i) => i.done).length;
-  return `<div class="card"><p class="card__label">${esc(opts.label)}</p>`
-    + `<p class="card__title">${esc(opts.title)}</p>`
-    + bar(Math.round((done / opts.items.length) * 100))
-    + `<div class="bar-legend"><span class="num">${done} из ${opts.items.length}</span>`
-    + `<span>${esc(opts.right)}</span></div><div class="check">`
-    // Пункт отмечается, когда урок пройден: это событие журнала, и снять его нельзя
-    + opts.items.map((i, idx) => `<button class="check__i${i.done ? ' done' : ''}" type="button" data-check="${idx}" aria-pressed="${i.done}"${i.done ? ' disabled' : ''}>`
-      + `<span class="check__box">${i.done ? icon('check', 3.5) : ''}</span>`
-      + `<span>${esc(i.text)}</span></button>`).join('')
-    + '</div></div>';
 }

@@ -1,15 +1,20 @@
+import { RULES } from '../engine/rules';
+import { count } from '../engine/text';
 import type { ExcuseId } from '../engine/types';
-import { DECLINE_TEMPLATES, disputable, systemFinds } from '../state/appeals';
-import { SCENARIOS, scenarioById } from '../state/scenarios';
+import { DECLINE_TEMPLATES } from '../state/appeals';
+import { SCENARIOS } from '../state/scenarios';
 import {
-  ackIncident, askCancelExit, closeSheet, confirmAsk, confirmExit, contest, decideQueue, dismissAsk,
-  getState, handExit, openSheet, passLesson, pickDispute, setRole, setScenario, setScreen, subscribe,
+  ackIncident, askCancelExit, askHandExit, batch, closeSheet, confirmAsk, confirmExit, contest, decideQueue,
+  dismissAsk, getState, openSheet, passLesson, pickDispute, setRole, setScenario, setScreen, subscribe,
   takeRest, toggleLeague, toggleSlot,
-  type AppState, type Role, type SheetId,
+  type AppState, type Role, type ScreenId, type SheetId,
 } from '../state/store';
-import { appealSheet, curatorCard, rulesSheet } from './components';
+import { curatorCard, esc } from './components';
 import { icon } from './icons';
-import { headOf, renderScreen, SCREENS, TABS, type ScreenId } from './screens';
+import {
+  SECTIONS, TABS, freshUi, headOf, inSection, nowLabel, renderReminder, renderScreen, renderSheet,
+  screenName, sheetKey, tabOf, type Ui,
+} from './screens';
 import { bindSimulator, renderSimulator } from './simulator';
 
 /** Роли, у которых уже есть свой экран. Страница руководителя появится вместе со слоем показа. */
@@ -24,45 +29,63 @@ interface InstallPrompt extends Event {
 }
 
 let mount: HTMLElement;
-let lastScreen: ScreenId = 'shift';
-let lastSheet: SheetId | null = null;
 let installPrompt: InstallPrompt | null = null;
 /** Заявка, для которой куратор сейчас пишет причину отказа. */
 let declining: string | null = null;
 
+/** Мелкое состояние экрана телефона. Сбрасывается вместе со сценарием. */
+let ui: Ui = freshUi();
+let uiFor = '';
+
+/** Что было на экране при прошлой отрисовке: от этого зависит, что сохранять. */
+let last: { screen: ScreenId | null; sheet: string | null; opener: string | null } = { screen: null, sheet: null, opener: null };
+
 const isIos = (): boolean =>
   /iP(hone|ad|od)/.test(navigator.userAgent) && !(navigator as { standalone?: boolean }).standalone;
 
-/** Телефон курьера: шапка, экран, вкладки и шторка. */
+/** Телефон курьера: строка состояния, шапка, сегменты раздела, экран, нижняя панель и шторка. */
 function phone(state: AppState): string {
   const screen = state.screen;
-  const [title, sub] = headOf(state, screen);
+  const head = headOf(state);
+  const section = inSection(screen);
+  const tab = tabOf(screen);
+  const unread = state.unreadFeed;
+  const dot = (label: string): string => (unread > 0
+    ? `<span class="tab__dot num" aria-label="${label}: ${unread}">${Math.min(99, unread)}</span>` : '');
 
   return '<div class="phone"><div class="app">'
-    + '<div class="status" aria-hidden="true"><span class="num">9:41</span>'
-    + '<span class="status__icons"><i></i><i></i><i></i></span></div>'
-    + '<div class="appbar"><div>'
-    + `<div class="appbar__title">${title}</div>`
-    + `<div class="appbar__sub">${sub}</div></div>`
-    + `<div class="avatar" aria-hidden="true">${state.profile.initial}</div></div>`
-    + `<div class="viewport" id="viewport"><section class="screen" id="panel" role="tabpanel" `
-    + `aria-labelledby="t-${screen}">${renderScreen(state, screen)}</section></div>`
+    + `<div class="status"><span class="num">${esc(nowLabel(state))}</span>`
+    + '<span class="status__tag">концепт · данные вымышлены</span></div>'
+
+    + '<header class="appbar">'
+    + (head.back
+      ? `<button class="appbar__back" type="button" data-screen="${head.back}" aria-label="Назад в профиль">${icon('back', 2.2)}</button>`
+      : '')
+    + `<div class="appbar__text"><h2 class="appbar__title">${esc(head.title)}</h2>`
+    + `<p class="appbar__sub">${esc(head.sub)}</p></div>`
+    + `<div class="avatar" aria-hidden="true">${esc(state.profile.initial)}</div></header>`
+
+    + (section
+      ? '<div class="segs" role="tablist" aria-label="Мой прогресс">'
+        + SECTIONS.map((x) => `<button class="seg" type="button" role="tab" id="seg-${x.id}" data-screen="${x.id}" `
+          + `aria-selected="${x.id === screen}" aria-controls="panel"${x.id === screen ? '' : ' tabindex="-1"'}>`
+          + `${x.label}${x.id === 'feed' ? dot('новых событий') : ''}</button>`).join('')
+        + '</div>'
+      : '')
+
+    + renderReminder(state)
+
+    + '<div class="viewport" id="viewport">'
+    + `<div class="screen" id="panel"${section ? ` role="tabpanel" aria-labelledby="seg-${screen}"` : ''}>`
+    + renderScreen(state, ui)
+    + '</div></div>'
     + '<p class="sr" role="status" aria-live="polite" id="announce"></p>'
-    + '<nav class="tabbar" role="tablist" aria-label="Разделы приложения">'
-    + TABS.map((t) => {
-      const dot = t.id === 'feed' && state.unreadFeed > 0
-        ? `<span class="tab__dot num" aria-label="новых событий: ${state.unreadFeed}">${Math.min(99, state.unreadFeed)}</span>`
-        : '';
-      return `<button class="tab" type="button" role="tab" id="t-${t.id}" `
-        + `aria-selected="${t.id === screen}" aria-controls="panel" data-screen="${t.id}"`
-        + `${t.id === screen ? '' : ' tabindex="-1"'}>${icon(t.icon, 1.7)}`
-        + `<span>${t.label}</span>${dot}</button>`;
-    }).join('')
+
+    + '<nav class="tabbar" aria-label="Разделы приложения">'
+    + TABS.map((t) => `<button class="tab" type="button" data-screen="${t.id}"${t.id === tab ? ' aria-current="page"' : ''}>`
+      + `${icon(t.icon, 1.8)}<span>${t.label}</span>${t.id === 'profile' && !section ? dot('новых событий в «Моём прогрессе»') : ''}</button>`).join('')
     + '</nav>'
-    + (state.sheet === 'appeal'
-      ? appealSheet(disputable(state.events, scenarioById(state.scenarioId).ctx), state.appeals, state.picked,
-        (index, reason) => systemFinds(scenarioById(state.scenarioId), state.events, index, reason))
-      : state.sheet === 'rules' ? rulesSheet() : '')
+    + renderSheet(state)
     + '</div></div>';
 }
 
@@ -86,7 +109,7 @@ function shell(state: AppState): string {
 
     + '<div class="stage">'
     + (curator
-      ? `<div class="phone"><div class="app"><div class="viewport"><section class="screen">${curatorCard(state.queue, state.appealStats, declining)}</section></div></div></div>`
+      ? `<div class="phone"><div class="app"><div class="viewport viewport--solo"><div class="screen">${curatorCard(state.queue, state.appealStats, declining)}</div></div></div></div>`
       : phone(state))
     + renderSimulator()
     + '</div>'
@@ -98,36 +121,74 @@ function shell(state: AppState): string {
     + '</p>';
 }
 
-function paint(state: AppState): void {
-  const screen = state.screen;
-  const dir = SCREENS.indexOf(screen) >= SCREENS.indexOf(lastScreen) ? '14px' : '-14px';
-  lastScreen = screen;
-
-  mount.innerHTML = shell(state);
-  const panel = mount.querySelector<HTMLElement>('#panel');
-  panel?.style.setProperty('--from', dir);
-
-  // Кольца и полосы анимируются только после вставки в документ
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    mount.querySelectorAll('.ring, .bar').forEach((el) => el.classList.add('is-drawn'));
-  }));
-
-  const announce = mount.querySelector('#announce');
-  if (announce) announce.textContent = TABS.find((t) => t.id === screen)?.label ?? '';
-
-  // Фокус идёт за шторкой: открылась — внутрь, закрылась — обратно на кнопку,
-  // которая её открыла. Иначе с клавиатуры и из скринридера шторки нет.
-  if (state.sheet && state.sheet !== lastSheet) {
-    mount.querySelector<HTMLElement>('.sheet')?.focus();
-  } else if (!state.sheet && lastSheet) {
-    const back = mount.querySelector<HTMLElement>(`[data-sheet-open="${lastSheet}"]`)
-      ?? mount.querySelector<HTMLElement>('.tab[aria-selected="true"]');
-    back?.focus();
-  }
-  lastSheet = state.sheet;
+/** По чему найти тот же элемент после перерисовки: тег и его data-атрибуты. */
+function selectorOf(el: Element | null): string | null {
+  if (!(el instanceof HTMLElement) || !mount.contains(el)) return null;
+  const data = Object.entries(el.dataset)
+    .map(([k, v]) => `[data-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${CSS.escape(v ?? '')}"]`).join('');
+  return data ? `${el.tagName.toLowerCase()}${data}` : null;
 }
 
-/** Короткое сообщение поверх телефона — для действий, которых в демо нет. */
+/**
+ * Перерисовка. Разметка собирается заново, но то, что человек видит, остаётся
+ * на месте: прокрутка экрана и шторки, фокус клавиатуры. Экран въезжает,
+ * а кольцо и полосы рисуются с нуля только при смене экрана.
+ */
+function paint(state: AppState): void {
+  if (uiFor !== state.scenarioId) { ui = freshUi(); uiFor = state.scenarioId; }
+
+  const screen = state.role === 'courier' ? state.screen : null;
+  const sheet = state.role === 'courier' ? sheetKey(state) : null;
+  const sameScreen = screen !== null && screen === last.screen;
+  const sameSheet = sheet !== null && sheet === last.sheet;
+  const scroll = sameScreen ? mount.querySelector('#viewport')?.scrollTop ?? 0 : 0;
+  const sheetScroll = sameSheet ? mount.querySelector('.sheet__body')?.scrollTop ?? 0 : 0;
+  const focused = selectorOf(document.activeElement);
+  // Шторка открывается: запоминаем, откуда, чтобы вернуть туда фокус
+  if (sheet !== null && last.sheet === null) last.opener = focused;
+
+  mount.innerHTML = shell(state);
+
+  const panel = mount.querySelector<HTMLElement>('#panel');
+  const viewport = mount.querySelector<HTMLElement>('#viewport');
+  if (sameScreen) {
+    panel?.classList.add('is-still');
+    mount.querySelectorAll('.ring, .bar').forEach((el) => el.classList.add('is-drawn', 'is-still'));
+    if (viewport) viewport.scrollTop = scroll;
+  } else {
+    // Кольца и полосы анимируются только после вставки в документ
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      mount.querySelectorAll('.ring, .bar').forEach((el) => el.classList.add('is-drawn'));
+    }));
+    const announce = mount.querySelector('#announce');
+    if (announce && screen) announce.textContent = screenName(screen);
+  }
+
+  const sheetEl = mount.querySelector<HTMLElement>('.sheet');
+  if (sheetEl && sameSheet) {
+    sheetEl.classList.add('is-still');
+    mount.querySelector('.sheet-back')?.classList.add('is-still');
+    const body = sheetEl.querySelector<HTMLElement>('.sheet__body');
+    if (body) body.scrollTop = sheetScroll;
+  }
+
+  // Фокус идёт за шторкой: открылась — внутрь, закрылась — обратно на кнопку,
+  // которая её открыла. В остальных случаях он остаётся на том же элементе.
+  const again = focused ? mount.querySelector<HTMLElement>(focused) : null;
+  if (sheetEl && !sameSheet) {
+    sheetEl.focus({ preventScroll: true });
+  } else if (!sheetEl && last.sheet !== null) {
+    const opener = last.opener ? mount.querySelector<HTMLElement>(last.opener) : null;
+    (opener ?? mount.querySelector<HTMLElement>('.tab[aria-current="page"]'))?.focus({ preventScroll: true });
+    last.opener = null;
+  } else if (again) {
+    again.focus({ preventScroll: true });
+  }
+
+  last = { screen, sheet, opener: last.opener };
+}
+
+/** Короткое сообщение поверх экрана приложения: что сейчас произошло. */
 function toast(msg: string): void {
   const app = mount.querySelector('.app');
   if (!app) return;
@@ -137,13 +198,32 @@ function toast(msg: string): void {
   t.setAttribute('role', 'status');
   t.textContent = msg;
   app.appendChild(t);
-  setTimeout(() => t.remove(), 2200);
+  setTimeout(() => t.remove(), 3200);
 }
 
-function step(delta: number): void {
-  const i = SCREENS.indexOf(getState().screen) + delta;
-  if (i < 0 || i >= SCREENS.length) return;
-  setScreen(SCREENS[i]);
+/** Перейти к соседнему сегменту раздела «Мой прогресс». */
+function stepSection(delta: number): boolean {
+  const i = SECTIONS.findIndex((x) => x.id === getState().screen);
+  const next = SECTIONS[i + delta];
+  if (i === -1 || !next) return false;
+  setScreen(next.id);
+  return true;
+}
+
+/** Закрыть то, что сейчас поверх экрана: вопрос о выходе или шторку. */
+function closeTop(): void {
+  if (getState().ask) dismissAsk();
+  else closeSheet();
+}
+
+/** Что сказать курьеру после заявки: подтверждено сразу, принято правилом или ушло куратору. */
+function contestToast(index: number): string {
+  const appeal = getState().appeals.find((a) => a.index === index);
+  if (appeal?.by === 'system') return 'Подтверждено. Событие больше не учитывается.';
+  if (appeal?.by === 'rule') {
+    return `Принято, справка не нужна. Планирование новых выходов приостановлено на ${count(RULES.reliability.sickHoldDays, 'день', 'дня', 'дней')}.`;
+  }
+  return 'Заявка передана куратору. Пока ответа нет, событие учитывается как раньше.';
 }
 
 export function start(root: HTMLElement): void {
@@ -156,8 +236,15 @@ export function start(root: HTMLElement): void {
 
     const sheetOpen = target.closest<HTMLElement>('[data-sheet-open]');
     if (sheetOpen?.dataset.sheetOpen) { openSheet(sheetOpen.dataset.sheetOpen as SheetId); return; }
-    if (target.closest('[data-sheet-close]')) { closeSheet(); return; }
+    if (target.closest('[data-sheet-close]')) { closeTop(); return; }
 
+    // Спорная строка в «Событиях»: шторка открывается сразу на этом событии
+    const dispute = target.closest<HTMLElement>('[data-dispute]');
+    if (dispute) {
+      const index = Number(dispute.dataset.dispute);
+      batch(() => { openSheet('appeal'); pickDispute(index); });
+      return;
+    }
     const pick = target.closest<HTMLElement>('[data-pick]');
     if (pick) { pickDispute(Number(pick.dataset.pick)); return; }
     const reason = target.closest<HTMLElement>('[data-reason]');
@@ -166,7 +253,8 @@ export function start(root: HTMLElement): void {
       const id = reason.dataset.reason as ExcuseId;
       // У причины «Другое» пояснение берётся из поля рядом с кнопкой
       const note = id === 'other' ? root.querySelector<HTMLTextAreaElement>(`[data-note="${index}"]`)?.value : undefined;
-      if (!contest(index, id, note) && id === 'other') toast('Напиши, что случилось: без пояснения куратору нечего проверять.');
+      if (contest(index, id, note)) toast(contestToast(index));
+      else if (id === 'other') toast('Напиши, что случилось. Без пояснения куратору нечего проверять.');
       return;
     }
 
@@ -192,17 +280,21 @@ export function start(root: HTMLElement): void {
       return;
     }
 
-    // Выходы этой недели: подтвердить, передать, отменить
+    // Выходы этой недели: подтвердить сразу, передать и отменить — после вопроса
     const exitConfirm = target.closest<HTMLElement>('[data-exit-confirm]');
-    if (exitConfirm?.dataset.exitConfirm) { confirmExit(exitConfirm.dataset.exitConfirm); return; }
-    const exitHand = target.closest<HTMLElement>('[data-exit-hand]');
-    if (exitHand?.dataset.exitHand) {
-      if (handExit(exitHand.dataset.exitHand)) toast('Выход видят курьеры магазина. Пока его не взяли, он остаётся за тобой.');
+    if (exitConfirm?.dataset.exitConfirm) {
+      if (confirmExit(exitConfirm.dataset.exitConfirm)) toast('Выход подтверждён.');
       return;
     }
+    const exitHand = target.closest<HTMLElement>('[data-exit-hand]');
+    if (exitHand?.dataset.exitHand) { askHandExit(exitHand.dataset.exitHand); return; }
     const exitCancel = target.closest<HTMLElement>('[data-exit-cancel]');
     if (exitCancel?.dataset.exitCancel) { askCancelExit(exitCancel.dataset.exitCancel); return; }
-    if (target.closest('[data-ask-yes]')) { confirmAsk(); return; }
+    if (target.closest('[data-ask-yes]')) {
+      const ask = getState().ask;
+      if (confirmAsk() && ask?.kind === 'hand') toast('Выход видят курьеры магазина. Пока его не взяли, он остаётся за тобой.');
+      return;
+    }
     if (target.closest('[data-ask-no]')) { dismissAsk(); return; }
 
     // Сообщение показывается, только если выход действительно отменён
@@ -213,53 +305,67 @@ export function start(root: HTMLElement): void {
     const ack = target.closest<HTMLElement>('[data-ack]');
     if (ack) { ackIncident(Number(ack.dataset.ack)); return; }
     if (target.closest('[data-league]')) {
-      toggleLeague();
-      toast(getState().leagueOptIn
-        ? 'Лига включена. Выйти можно в любой момент.'
-        : 'Лига выключена. Последствий нет.');
+      if (toggleLeague()) {
+        toast(getState().leagueOptIn
+          ? 'Лига включена. Выйти можно в любой момент.'
+          : 'Лига выключена. Включить снова можно в любой момент.');
+      }
       return;
     }
     if (target.closest('[data-install]')) { void install(); return; }
 
     const slot = target.closest<HTMLElement>('[data-slot]');
-    if (slot?.dataset.slot) { toggleSlot(slot.dataset.slot); return; }
+    if (slot?.dataset.slot) {
+      if (toggleSlot(slot.dataset.slot)) toast('Выход запланирован.');
+      return;
+    }
     const check = target.closest<HTMLElement>('[data-check]');
-    if (check) { passLesson(Number(check.dataset.check)); return; }
+    if (check) {
+      if (passLesson(Number(check.dataset.check))) toast('Урок пройден. Он записан в «Событиях».');
+      return;
+    }
     if (target.closest('[data-call]')) {
-      toast('В демо звонки отключены. В настоящем приложении отсюда можно позвонить наставнику.');
+      toast('В концепте звонки отключены. В приложении отсюда можно позвонить наставнику.');
       return;
     }
 
-    const tab = target.closest<HTMLElement>('.tab');
-    if (tab?.dataset.screen) { setScreen(tab.dataset.screen as ScreenId); return; }
+    // Мелкое состояние экрана: сводка, вся неделя событий, отметка дорожки, знак
+    const toggle = target.closest<HTMLElement>('[data-ui]');
+    if (toggle) {
+      if (toggle.dataset.ui === 'summary') ui.summary = !ui.summary;
+      if (toggle.dataset.ui === 'feed') ui.feedAll = true;
+      paint(getState());
+      return;
+    }
+    const markBtn = target.closest<HTMLElement>('[data-mark]');
+    if (markBtn) { ui.mark = Number(markBtn.dataset.mark); paint(getState()); return; }
+    const badge = target.closest<HTMLElement>('[data-badge]');
+    if (badge?.dataset.badge) {
+      ui.badge = ui.badge === badge.dataset.badge ? null : badge.dataset.badge;
+      paint(getState());
+      if (ui.badge) mount.querySelector('.badge__how')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      return;
+    }
+
+    const go = target.closest<HTMLElement>('[data-screen]');
+    if (go?.dataset.screen) { setScreen(go.dataset.screen as ScreenId); return; }
 
     const scenario = target.closest<HTMLElement>('[data-scenario]');
-    if (scenario?.dataset.scenario) { setScenario(scenario.dataset.scenario); return; }
-
-    const badge = target.closest<HTMLElement>('.badge');
-    if (badge) {
-      const box = root.querySelector<HTMLElement>('[data-how-box]');
-      const wasOpen = badge.getAttribute('aria-expanded') === 'true';
-      root.querySelectorAll('.badge').forEach((b) => b.setAttribute('aria-expanded', 'false'));
-      if (!box) return;
-      if (wasOpen) { box.hidden = true; box.innerHTML = ''; return; }
-      badge.setAttribute('aria-expanded', 'true');
-      box.innerHTML = badge.dataset.how ?? '';
-      box.hidden = false;
-    }
+    if (scenario?.dataset.scenario) { setScenario(scenario.dataset.scenario); }
   });
 
   bindSimulator(root);
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closeSheet(); return; }
-    // Пока открыта шторка или идёт набор текста, стрелки не листают экраны
-    if (getState().sheet !== null || (e.target as HTMLElement | null)?.closest?.('textarea, input')) return;
-    if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
+    if (e.key === 'Escape') { closeTop(); return; }
+    // Стрелки листают сегменты раздела, только когда фокус стоит на одном из них
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (!(e.target as HTMLElement | null)?.closest?.('.segs')) return;
+    if (e.key === 'ArrowRight' && stepSection(1)) e.preventDefault();
+    else if (e.key === 'ArrowLeft' && stepSection(-1)) e.preventDefault();
   });
 
-  // Свайп по области экрана
+  // Свайп по области экрана листает сегменты раздела «Мой прогресс»
   let x0: number | null = null;
   let y0 = 0;
   root.addEventListener('touchstart', (e) => {
@@ -273,7 +379,8 @@ export function start(root: HTMLElement): void {
     const dx = t.clientX - x0;
     const dy = t.clientY - y0;
     x0 = null;
-    if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.6) step(dx < 0 ? 1 : -1);
+    if (getState().sheet === null && getState().ask === null
+      && Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.6) stepSection(dx < 0 ? 1 : -1);
   }, { passive: true });
 
   // Установка на экран «Домой»: кнопка появляется, только когда браузер готов

@@ -27,6 +27,11 @@ const PATHS: Record<string, string> = {
   download: '<path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
   cloud: '<path d="M17.5 19a4.5 4.5 0 000-9h-1.3A7 7 0 103 13.7"/>',
   x: '<path d="M18 6L6 18M6 6l12 12"/>',
+  user: '<path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>',
+  next: '<path d="M9 18l6-6-6-6"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
 };
 
 /** Инлайновая иконка. Все обводки берут currentColor, поэтому темы работают. */

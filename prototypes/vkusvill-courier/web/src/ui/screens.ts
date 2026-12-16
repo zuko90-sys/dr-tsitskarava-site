@@ -1,351 +1,394 @@
-import { DAY_NAMES } from '../engine/days';
 import { storeGoal } from '../engine/engine';
 import { RULES } from '../engine/rules';
-import { count, fmtHalf, fmtRating, low, plural } from '../engine/text';
-import type { Snapshot } from '../engine/types';
-import { REMINDERS, SCREENS, isNewRow, type AppState, type ScreenId } from '../state/store';
+import { count, low } from '../engine/text';
+import type { BucketId, FeedEntry, Snapshot } from '../engine/types';
+import { disputable, type Disputable } from '../state/appeals';
+import { MENTOR, ROOKIE_LESSONS, STORE, scenarioById } from '../state/scenarios';
+import {
+  REMINDERS, isNewDecision, isNewRow,
+  type AppState, type ScreenId,
+} from '../state/store';
 import * as C from './components';
-import { disputable, excuseRule } from '../state/appeals';
-import { ROOKIE_LESSONS } from '../state/scenarios';
 
-export { SCREENS, type ScreenId };
+/**
+ * Экраны телефона. Раздел стоит внутри действующего приложения: нижняя панель
+ * та же, что там, а новый раздел «Мой прогресс» открывается из профиля.
+ * Слова тоже оттуда: курьер планирует «выход» и начинает «смену».
+ */
 
-// Слова — как в действующем приложении курьеров: там планируют «выход»
-// и начинают «смену», а «слотовые» — это заказы ко времени у покупателя.
+/** Нижняя панель: как в действующем приложении. */
 export const TABS: { id: ScreenId; label: string; icon: string }[] = [
-  { id: 'shift', label: 'Смена', icon: 'home' },
-  { id: 'feed', label: 'Лента', icon: 'bell' },
-  { id: 'progress', label: 'Прогресс', icon: 'trophy' },
-  { id: 'league', label: 'Лига', icon: 'chart' },
-  { id: 'team', label: 'Команда', icon: 'team' },
   { id: 'slots', label: 'Выходы', icon: 'calendar' },
+  { id: 'available', label: 'Доступные', icon: 'bag' },
+  { id: 'picking', label: 'Сборка', icon: 'box' },
+  { id: 'profile', label: 'Профиль', icon: 'user' },
 ];
 
-/** Название магазина условное: в концепте нет настоящих адресов. */
-const STORE_NAME = 'Даркстор «Примерный»';
+/** Сегменты раздела «Мой прогресс». */
+export const SECTIONS: { id: ScreenId; label: string }[] = [
+  { id: 'week', label: 'Неделя' },
+  { id: 'progress', label: 'Прогресс' },
+  { id: 'team', label: 'Команда' },
+  { id: 'feed', label: 'События' },
+];
 
-/** Просевшая ли неделя. Решает движок, а не сценарий. */
-const isDip = (s: Snapshot): boolean => s.fixes.length > 0;
+/** Экран внутри раздела «Мой прогресс». */
+export const inSection = (screen: ScreenId): boolean => SECTIONS.some((x) => x.id === screen);
 
-export function headOf(state: AppState, screen: ScreenId): [string, string] {
-  const { snapshot: s, profile } = state;
-  switch (screen) {
-    case 'feed': return ['Лента', s.feed.length === 0 ? 'Пока пусто' : `${count(s.feed.length, 'запись', 'записи', 'записей')} за неделю`];
-    case 'progress': return ['Твой прогресс', s.level.left === null
-      ? s.level.current.name
-      : `${s.level.current.name} · до следующего ${count(s.level.left, 'смена', 'смены', 'смен')}`];
-    case 'league': return ['Лига', s.isRookie
-      ? `Доступна с ${s.rookieShifts}-й смены`
-      : s.league ? `${RULES.league.name} · счёт за ${count(RULES.league.windowWeeks, 'неделю', 'недели', 'недель')}` : 'По желанию · сейчас выключена'];
-    case 'team': return ['Команда магазина', `${STORE_NAME} · 19 курьеров`];
-    case 'slots': return ['Выходы', s.access.title];
-    default: return [`Привет, ${profile.name}`, s.isRookie && s.counters.totalShifts > 0
-      ? `${profile.sub} · ${s.counters.totalShifts}-я смена`
-      : profile.sub];
-  }
+/** Какая вкладка нижней панели выбрана: раздел «Мой прогресс» живёт в «Профиле». */
+export const tabOf = (screen: ScreenId): ScreenId => (inSection(screen) ? 'profile' : screen);
+
+/** Название экрана для скринридера и заголовка. */
+export function screenName(screen: ScreenId): string {
+  const section = SECTIONS.find((x) => x.id === screen);
+  return section ? `Мой прогресс: ${section.label}` : TABS.find((t) => t.id === screen)?.label ?? '';
 }
 
-/** Напоминание о выходе и вопрос перед отменой: показываются поверх любого экрана. */
-function notices(state: AppState): string {
+/** Мелкое состояние экрана: живёт в слое показа, не сохраняется. */
+export interface Ui {
+  /** Сводка «Неделя словами» раскрыта. */
+  summary: boolean;
+  /** В «Событиях» показана вся неделя. */
+  feedAll: boolean;
+  /** Выбранная отметка дорожки первых смен. null: ближайшая впереди. */
+  mark: number | null;
+  /** Раскрытый знак: «группа:id». */
+  badge: string | null;
+}
+
+export const freshUi = (): Ui => ({ summary: false, feedAll: false, mark: null, badge: null });
+
+/** Пункты профиля действующего приложения. Концепт их не меняет. */
+const LEGACY = [
+  'Рейтинг', 'Мои доходы', 'Чаевые', 'Инструкции | База знаний',
+  'Новости', 'Архив заказов', 'Возможные выходы', 'Даты выходов',
+];
+
+/** Сколько последних дней «События» показывают сразу. */
+const FEED_DAYS = 2;
+
+/** Раннее планирование и лига есть только у курьера, который планирует выходы сам. */
+const plansAlone = (state: AppState): boolean => state.category === 'self';
+
+/** Шапка экрана: заголовок, подпись и куда ведёт кнопка «назад». */
+export function headOf(state: AppState): { title: string; sub: string; back: ScreenId | null } {
+  const { snapshot: s, screen } = state;
+  if (inSection(screen)) {
+    const sub = s.isRookie
+      ? `Первые ${count(s.rookieShifts, 'смена', 'смены', 'смен')} · закрыто ${s.level.done}`
+      : `Уровень «${s.level.current.name}»`;
+    return { title: 'Мой прогресс', sub, back: 'profile' };
+  }
+  if (screen === 'slots') return { title: 'Выходы', sub: STORE.name, back: null };
+  if (screen === 'profile') return { title: 'Профиль', sub: STORE.name, back: null };
+  return { title: screenName(screen), sub: 'Как в действующем приложении', back: null };
+}
+
+/** Что сейчас на часах показа: день и время суток. Один источник для всех экранов. */
+export function nowLabel(state: AppState): string {
+  return `${state.day}, ${state.pending ? 'утро' : 'вечер'}`;
+}
+
+/* ─────────────────────────── ЧТО СПОРНО ─────────────────────────── */
+
+interface Disputes {
+  rows: Disputable[];
+  /** События, у которых ещё можно указать причину. */
+  open: number;
+  /** Заявки у куратора. */
+  pending: { label: string; at: string }[];
+}
+
+function disputesOf(state: AppState): Disputes {
+  const rows = disputable(state.events, scenarioById(state.scenarioId).ctx);
+  const filed = new Map(state.appeals.map((a) => [a.index, a]));
+  return {
+    rows,
+    open: rows.filter((r) => r.excused === undefined && !filed.has(r.index)).length,
+    pending: rows.flatMap((r) => (filed.get(r.index)?.status === 'pending' ? [{ label: r.label, at: r.at }] : [])),
+  };
+}
+
+/** Строка ленты новая: новое событие или новое решение куратора по её событию. */
+const isFresh = (state: AppState) => (row: FeedEntry): boolean =>
+  isNewRow(row, state)
+  || (row.index !== undefined && state.appeals.some((a) => a.index === row.index && isNewDecision(a, state)));
+
+/* ─────────────────────────── КАТЕГОРИЯ КУРЬЕРА ─────────────────────────── */
+
+/**
+ * Сводка словами. Курьеру партнёра и штатному про раннее планирование не говорим:
+ * у них его нет. Движок категорий не знает, поэтому такие предложения убираются здесь.
+ */
+function summaryOf(state: AppState): { lead: string; full: string } {
+  const s = state.snapshot;
+  if (plansAlone(state)) return { lead: s.summaryLead, full: s.summary };
+  const rest = s.summary.slice(s.summaryLead.length);
+  const kept = (rest.match(/[^.!?]+[.!?]+/g) ?? [])
+    .map((x) => x.trim())
+    .filter((x) => !/планировани|^Нужн\S* ещё|адёжность выходов/.test(x));
+  if (s.access.pct !== null) kept.push(`Надёжность выходов ${s.access.pct}%, справочно.`);
+  return { lead: s.summaryLead, full: [s.summaryLead, ...kept].join(' ') };
+}
+
+/** Лента без вех раннего планирования для тех, у кого его нет. */
+const feedOf = (state: AppState): FeedEntry[] =>
+  (plansAlone(state) ? state.snapshot.feed : state.snapshot.feed.filter((f) => f.kind !== 'access'));
+
+/* ─────────────────────────── ПРОФИЛЬ ─────────────────────────── */
+
+function profile(state: AppState): string {
+  const s = state.snapshot;
+  return [
+    C.profileHead({ name: state.profile.name, initial: state.profile.initial, sub: state.profile.sub, category: state.category }),
+    C.progressEntry({
+      screen: 'week', level: s.level.current.name, score: s.shiftScore, max: RULES.score.max,
+      closed: s.shifts.length, reliability: s.access.pct, unread: state.unreadFeed,
+    }),
+    C.legacyList(LEGACY),
+  ].join('');
+}
+
+/* ─────────────────────────── НЕДЕЛЯ ─────────────────────────── */
+
+/**
+ * Отметки первых смен: что происходит на каждой. Номера трёх отметок взяты
+ * из правил: знак за тару, предупреждение о надёжности и конец первых смен.
+ */
+function milestones(s: Snapshot): C.Milestone[] {
+  const tare = RULES.rookieBadges.find((b) => b.id === 'tare_first');
+  const next = RULES.levels[1];
+  const r = RULES.reliability;
+  const marks: C.Milestone[] = [
+    { at: 1, title: '1-я смена.', text: 'Первая смена и знакомство с наставником. Знаки «Первый заказ» и «Первая смена».' },
+    { at: 3, title: '3-я смена.', text: 'Первые уроки из списка ниже: сборка, сроки годности, возврат у двери.' },
+    { at: tare?.need ?? 5, title: `${tare?.need ?? 5}-я смена.`, text: `Знак «${tare?.name ?? 'Тара в порядке'}», если вся тара возвращалась в магазин.` },
+    { at: 10, title: '10-я смена.', text: 'Разговор с куратором: что получается и что мешает.' },
+    { at: r.rookieWarnFrom, title: `${r.rookieWarnFrom}-я смена.`, text: `С этой смены приложение предупредит, если надёжность выходов ниже ${r.thresholdPct}%.` },
+    {
+      at: s.rookieShifts, title: `${s.rookieShifts}-я смена.`,
+      text: `Уровень «${next?.name ?? ''}». Раннее планирование дальше зависит от надёжности выходов. Лигу можно включить, если захочешь. ${next?.perk ?? ''} Пример; решает компания.`,
+    },
+  ];
+  return marks.sort((a, b) => a.at - b.at);
+}
+
+function week(state: AppState, ui: Ui): string {
+  const s = state.snapshot;
+  const closed = s.shifts.length;
+  const d = disputesOf(state);
+  const self = plansAlone(state);
   const parts: string[] = [];
-  if (state.reminder) parts.push(C.reminder(state.reminder.kind, state.reminder.exit, REMINDERS.hours));
-  if (state.ask) {
-    const ask = state.ask;
-    const exit = ask.kind === 'cancel' ? state.exits.find((e) => e.at === ask.at) ?? null : null;
-    parts.push(C.askCard(ask, exit, state.snapshot.access.state === 'paused'));
-  }
-  return parts.join('');
-}
 
-/* ─────────────────────────── СМЕНА ─────────────────────────── */
-
-/** Из чего сложился балл смены: строка на каждую закрытую смену и проверка суммы. */
-function scoreBreakdown(s: Snapshot): string {
-  if (s.shifts.length === 0) return '';
-  const totals = s.shifts.map((x) => x.total);
-  return C.stats('Из чего сложился балл смены',
-    // День подписан коротко («Пн»): с полным названием строка не помещается в карточку на узком экране
-    s.shifts.map((x) => ({
-      k: `${x.at}: смена ${x.base}, оценки ${x.ratings}, тара ${x.tare}`,
-      v: String(x.total),
+  parts.push(C.score({
+    value: s.shiftScore, max: RULES.score.max, shifts: s.shifts,
+    warn: s.shifts.some((x) => x.remark !== null),
+    parts: (['shifts', 'ratings', 'tare'] as BucketId[]).map((b) => ({
+      name: C.bucketName(b), got: s.buckets[b], of: C.bucketMax(b) * closed,
     })),
-    `За оценки не больше ${RULES.score.ratingCap} баллов за смену. Скорость и число доставок в балл не входят.`,
-    `Среднее за ${count(totals.length, 'смену', 'смены', 'смен')}: <b>(${totals.join(' + ')}) / ${totals.length} = ${s.shiftScore}</b>`);
-}
-
-function shift(s: Snapshot, rookie: boolean, state: AppState): string {
-  const warn = isDip(s);
-  const parts: string[] = [];
-
-  const weather = `Сегодня ${low(state.profile.weather)}. Время в пути не учитывается, спешить не нужно.`;
-  parts.push(C.live({
-    tone: warn ? 'warn' : 'green',
-    // Что происходит сегодня: выход впереди, смена этого дня закрыта или сегодня без смены
-    text: state.pending ? `Выход впереди: ${state.pending.time}` : state.dayKind === 'worked' ? 'Смена закрыта' : 'Сегодня без смены',
-    meta: low(DAY_NAMES[state.day] ?? state.day),
-    note: rookie
-      ? `${count(s.counters.deliveries, 'заказ', 'заказа', 'заказов')} за первые смены. Если что-то непонятно, спроси наставника. ${weather}`
-      : `${count(s.counters.deliveries, 'доставка', 'доставки', 'доставок')} за неделю. ${weather}`,
   }));
 
-  // Карточка относится к последнему инциденту: у каждого инцидента своя отметка «Я в порядке»
-  const incident = state.incidents[state.incidents.length - 1];
-  if (incident) parts.push(C.incident(incident.at, incident.acked, incident.index));
-  parts.push(C.rest(s.load, state.restOffer));
-  parts.push(C.summary(s.summary));
-
-  if (rookie) {
-    parts.push(C.mentor({
-      initial: 'Т', name: 'Тимур А.', role: 'Опора команды · 4 года в магазине',
-      note: 'Отвечает на сообщения и звонки в любое время смены. За работу с тобой он получает знак «Провёл новичков».',
+  if (s.isRookie) {
+    const marks = milestones(s);
+    const ahead = marks.findIndex((m) => m.at > s.level.done);
+    parts.push(C.firstShifts({
+      done: s.level.done, total: s.rookieShifts, marks,
+      open: ui.mark ?? (ahead === -1 ? marks.length - 1 : ahead),
     }));
-    parts.push(C.checklist({
-      label: `Первые ${count(s.rookieShifts, 'смена', 'смены', 'смен')}`, title: 'Что нужно освоить',
-      right: `смена ${s.level.done} из ${s.rookieShifts}`,
-      items: ROOKIE_LESSONS.map((text, i) => ({ text, done: state.checklist.includes(i) })),
-    }));
-    parts.push(C.note(
-      `Первые ${count(s.rookieShifts, 'смена', 'смены', 'смен')} тебя ни с кем не сравнивают, а выходы ты планируешь раньше остальных. Счёт идёт по сменам, поэтому выходить можно в своём темпе.`,
-      'shield',
-    ));
-    return parts.join('');
+    parts.push(C.lessons(ROOKIE_LESSONS.map((text, i) => ({ text, done: state.checklist.includes(i) }))));
   }
 
-  const a = s.access;
-  parts.push(C.ring({
-    label: 'Неделя', tone: warn ? 'warn' : undefined,
-    value: s.shiftScore, unit: `балл смены<br>из ${RULES.score.max}`,
-    pct: Math.min(100, Math.round((s.shiftScore / RULES.score.max) * 100)),
-    stats: [
-      { k: 'Оценки клиентов', v: s.rating === null ? '—' : fmtRating(s.rating), mood: s.rating !== null && s.rating >= 4.9 ? 'good' : s.rating !== null && s.rating < 4.8 ? 'warn' : undefined },
-      { k: 'Надёжность выходов', v: a.pct === null ? '—' : `${a.pct}%`, mood: a.state === 'paused' ? 'warn' : a.pct !== null ? 'good' : undefined },
-      { k: 'Смены без замечаний', v: `${s.counters.cleanShifts} / ${s.counters.shifts}`, mood: s.counters.cleanShifts < s.counters.shifts ? 'warn' : undefined },
-      { k: 'Доставки без жалоб', v: `${s.counters.cleanDeliveries} / ${s.counters.deliveries}`, mood: s.counters.damageComplaints > 0 ? 'warn' : 'good' },
-      { k: 'Часов за неделю', v: `${fmtHalf(s.load.hours)} / ${s.load.maxHours}`, mood: s.load.hours >= s.load.maxHours ? 'warn' : undefined },
-    ],
-    note: s.self.average === null
-      ? 'Балл смены не влияет на выходы, заказы и оплату.'
-      : `Твоё среднее за прошлые недели: ${s.self.average}. Балл смены не влияет на выходы, заказы и оплату.`,
-  }));
-  parts.push(scoreBreakdown(s));
+  parts.push(C.selfCompare(s.shiftScore, s.self.average, closed));
+  // Отмену выхода курьеру партнёра и штатному приложение не предлагает: это решают там, где им ставят выходы
+  parts.push(C.load(s.load, self ? state.restOffer : null));
 
-  if (warn) {
-    const rows = disputable(state.events);
-    const filed = state.appeals.flatMap((ap) => {
-      const d = rows.find((r) => r.index === ap.index);
-      return d && ap.status === 'pending' ? [{ label: d.label, at: d.at, reason: excuseRule(ap.reason)?.label ?? ap.reason }] : [];
-    });
-    parts.push(C.fixes(
-      s.fixes,
-      'Уровень и знаки остаются. В понедельник балл смены считается заново.',
-      'Не по моей вине',
-      filed,
-    ));
+  // У каждого инцидента своя карточка и своя отметка «Я в порядке»; последний сверху
+  for (const view of [...state.incidents].reverse()) {
+    const lifted = new Map<string, number>();
+    for (const r of d.rows) {
+      if (r.at === view.at && r.excused === 'incident') lifted.set(r.label, (lifted.get(r.label) ?? 0) + 1);
+    }
+    parts.push(C.incident(view, [...lifted].map(([label, n]) => (n > 1 ? `${low(label)} × ${n}` : low(label)))));
   }
 
+  // Совет «отмени выход» нужен только тому, кто отменяет выходы сам
+  parts.push(C.fixes(self ? s.fixes : s.fixes.filter((f) => f.id !== 'slots' && f.id !== 'late'), d.pending));
+  parts.push(C.appealEntry(d.open, d.pending.length));
+
+  const text = summaryOf(state);
+  parts.push(C.summary(text.lead, text.full, ui.summary));
+  parts.push(C.rulesLink());
   return parts.join('');
 }
 
 /* ─────────────────────────── ПРОГРЕСС ─────────────────────────── */
 
-function progress(s: Snapshot, rookie: boolean): string {
-  const levelIdx = RULES.levels.findIndex((l) => l.id === s.level.current.id);
-  const path = RULES.levels.map((l, i) => ({
-    name: l.name, meta: i === 0 ? 'с первой смены' : `с ${l.from}-й смены`,
-    state: (i < levelIdx ? 'done' : i === levelIdx ? 'now' : '') as '' | 'done' | 'now',
-  }));
-  const shifts = count(s.level.done, 'закрытая смена', 'закрытые смены', 'закрытых смен');
+function progress(state: AppState, ui: Ui): string {
+  const s = state.snapshot;
+  const self = plansAlone(state);
+  const quotes = state.events.flatMap((e) => (e.type === 'kudos' ? [{ from: e.from, text: e.text }] : [])).slice(-2).reverse();
 
-  const parts: string[] = [
-    // На последнем уровне идти больше некуда, поэтому полосы нет
-    s.level.next === null || s.level.need === null || s.level.left === null
-      ? C.card({ tone: 'green', label: 'Сейчас', title: s.level.current.name, big: true, note: `${shifts}. Это последний уровень.` })
-      : C.goal({
-        tone: 'green', label: 'Сейчас', title: s.level.current.name, big: true,
-        pct: s.level.pct, left: `${s.level.done} из ${s.level.need} смен`,
-        right: `до следующего ${count(s.level.left, 'смена', 'смены', 'смен')}`,
-      }),
-    C.levels(path,
-      'Стаж считается по всем закрытым сменам. Пропуск, жалоба и инцидент уровень не понижают.'),
-    C.badges(rookie ? 'Первые шаги' : 'Знаки', s.badges, 'how-main'),
-    s.earlyBadges.length > 0 ? C.badges('Получено в первые смены', s.earlyBadges, 'how-early') : '',
-  ];
-
-  // Замечания, которые сейчас стоят в счёте знака, показываются открыто
-  const noted = s.badges.filter((b) => b.misses > 0);
-  if (noted.length > 0) {
-    const list = noted.map((b) => `«${b.name}»: ${b.misses}`).join(', ');
-    parts.push(C.note(
-      `Сейчас в счёте знаков есть замечания. ${C.esc(list)}. Знаки при этом не обнуляются, замечание со временем выходит из счёта.`,
-      'shield',
-    ));
-  }
-
-  parts.push(C.praise(s.praise));
-
-  parts.push(rookie
-    ? C.note('Первые знаки небольшие, почти все можно получить за первые смены.')
-    : C.note('Полученный знак остаётся навсегда. Знака «без происшествий» нет: сообщать об аварии не должно быть невыгодно.'));
-
-  return parts.join('');
-}
-
-/* ─────────────────────────── ЛИГА ─────────────────────────── */
-
-function league(s: Snapshot): string {
-  if (s.isRookie) {
-    return [
-      C.unlock('paused', 'Лига пока недоступна', `Её можно будет включить с ${s.rookieShifts}-й смены.`),
-      C.card({
-        label: 'Почему так', title: 'Сначала обучение',
-        note: 'В первые смены новичок быстро учится сам. В общем списке с опытными курьерами он оказался бы внизу, а это отбивает охоту.',
-      }),
-      C.rulesLink(),
-    ].join('');
-  }
-
-  const weeks = count(RULES.league.windowWeeks, 'законченную неделю', 'законченные недели', 'законченных недель');
-
-  if (!s.league) {
-    return [
-      C.selfCard(s.shiftScore, s.self.average),
-      scoreBreakdown(s),
-      C.leagueInvite(RULES.league.name, RULES.league.cohort.length + 1, weeks),
-      C.note('Лига выключена, пока ты сам её не включишь. Сравнение со своим средним доступно всем.'),
-      C.rulesLink(),
-    ].join('');
-  }
-
-  const l = s.league;
   return [
-    l.score === null
-      ? C.card({ tone: 'flat', label: l.name, title: 'Счёт появится после первой законченной недели', note: 'Текущая неделя в счёт лиги не входит.' })
-      : C.card({
-        tone: 'flat', label: l.name, title: `Средний балл смены за ${count(l.weeks, 'неделю', 'недели', 'недель')}: ${l.score}`,
-        note: `${count(l.size, 'курьер', 'курьера', 'курьеров')} того же района и транспорта. В счёт идут законченные недели, текущая в него не входит.`,
-      }),
-    l.third === null ? '' : C.thirds(l),
-    C.note('Мест и имён в лиге нет. На выходы, заказы и оплату лига не влияет.', 'shield'),
-    C.selfCard(s.shiftScore, s.self.average),
-    scoreBreakdown(s),
-    C.leagueLeave(),
+    C.level(s.level),
+    C.levelPerks(s.level.current.id),
+    C.scales([
+      { what: 'Балл смены', term: 'неделя', gives: 'сравнение со своим средним' },
+      { what: 'Уровень', term: 'все закрытые смены', gives: 'подарок или новая роль (пример)' },
+      { what: 'Знаки', term: 'без срока', gives: 'остаются навсегда' },
+      {
+        what: 'Надёжность выходов',
+        term: count(RULES.reliability.windowWeeks, 'неделя', 'недели', 'недель'),
+        gives: self ? 'раннее планирование' : 'справочно',
+      },
+    ]),
+    C.badges(s.isRookie ? 'Знаки первых смен' : 'Знаки', s.badges, 'main', ui.badge),
+    C.badges('Получено в первые смены', s.earlyBadges, 'early', ui.badge),
+    C.note('Полученный знак остаётся навсегда. Знака «без происшествий» нет. Нажми на знак, чтобы увидеть условие.', 'shield'),
+    C.praise(s.praise, quotes),
+    self
+      ? C.league({
+        state: s.isRookie ? 'rookie' : s.league ? 'on' : 'off', league: s.league,
+        name: RULES.league.name, size: RULES.league.cohort.length + 1, rookieShifts: s.rookieShifts,
+      })
+      : '',
     C.rulesLink(),
   ].join('');
 }
 
 /* ─────────────────────────── КОМАНДА ─────────────────────────── */
 
-/** Заказы остальных курьеров магазина за неделю: всего и без замечаний. */
-const STORE_OTHERS = { all: 720, clean: 705 };
+/** Полоса цели показывает последние проценты перед целью: иначе 97,7 и 98,1 выглядят одинаково. */
+const GOAL_ZOOM = 3;
 
-function team(s: Snapshot, rookie: boolean): string {
-  // Заказы новичка в долю магазина не входят
+/** Уровень, который даёт право вести новичка. */
+const MENTOR_LEVEL = 'local';
+
+function team(state: AppState): string {
+  const s = state.snapshot;
+  const rookie = s.isRookie;
+  // Заказы первых смен в цель магазина не входят
   const goal = storeGoal(
-    STORE_OTHERS.clean + (rookie ? 0 : s.counters.cleanDeliveries),
-    STORE_OTHERS.all + (rookie ? 0 : s.counters.deliveries),
+    STORE.others.clean + (rookie ? 0 : s.counters.cleanDeliveries),
+    STORE.others.all + (rookie ? 0 : s.counters.deliveries),
     RULES,
   );
-  const first = count(s.rookieShifts, 'смена', 'смены', 'смен');
-  // Полоса показывает путь от 95% до цели: иначе 97,7 и 98,1 выглядят одинаково
-  const pct = goal.reached ? 100
-    : Math.max(0, Math.min(99, Math.floor(((goal.pct - 95) / (goal.targetPct - 95)) * 100)));
-  const now = `${goal.pctText}% при цели ${goal.targetPct}%`;
+  const floor = goal.targetPct - GOAL_ZOOM;
+  const pct = goal.reached ? 100 : Math.max(0, Math.min(99, Math.floor(((goal.pct - floor) / GOAL_ZOOM) * 100)));
 
+  const parts = [C.storeGoal({ goal, store: STORE.name, rookie, rookieShifts: s.rookieShifts, pct })];
+
+  if (rookie) {
+    parts.push(C.mentor({ ...MENTOR, note: 'На связи во время своих смен. Спрашивать можно обо всём.' }));
+  } else {
+    const at = RULES.levels.findIndex((l) => l.id === MENTOR_LEVEL);
+    const now = RULES.levels.findIndex((l) => l.id === s.level.current.id);
+    const level = RULES.levels[at];
+    if (level) {
+      const led = state.events.filter((e) => e.type === 'mentored').length;
+      parts.push(now >= at
+        ? C.card({
+          id: 'mentor', label: 'Наставничество', title: 'Можно стать наставником новичка',
+          note: `Это даёт уровень «${level.name}». Смен с новичком на этой неделе: ${led}. Чтобы взять новичка, скажи куратору.`,
+        })
+        : C.card({
+          id: 'mentor', tone: 'flat', label: 'Наставничество', title: `Наставником можно стать с уровня «${level.name}»`,
+          note: `Он начинается с ${level.from}-й смены.`,
+        }));
+    }
+  }
+
+  parts.push(C.note('Число заказов не считается. Кто сколько вложил, не показывается. Магазины между собой не сравниваются.', 'team'));
+  parts.push(C.rulesLink());
+  return parts.join('');
+}
+
+/* ─────────────────────────── СОБЫТИЯ ─────────────────────────── */
+
+function feedScreen(state: AppState, ui: Ui): string {
+  const items = feedOf(state);
+  const d = disputesOf(state);
+  const fresh = state.freshFeed;
   return [
-    C.goal({
-      tone: 'green', label: 'Цель магазина на неделю', title: 'Заказы без замечаний',
-      note: `${STORE_NAME}. Считаются заказы всех курьеров магазина`,
-      pct, left: `${goal.clean} из ${goal.all} ${plural(goal.all, 'заказа', 'заказов', 'заказов')} без замечаний`, right: now,
-    }),
-    rookie
-      ? C.card({ tone: 'flat', label: 'Твои заказы', title: 'Пока не в общем счёте', note: `Первые ${first} твои заказы в долю магазина не входят.` })
+    items.length > 0
+      ? C.card({
+        id: 'feed-head', tone: fresh > 0 ? 'green' : 'flat', label: 'За неделю',
+        title: count(items.length, 'событие', 'события', 'событий'),
+        note: fresh > 0
+          ? `Новых с прошлого раза: ${fresh}. Они отмечены точкой.`
+          : 'У каждого события стоит его вклад в балл смены.',
+      })
       : '',
-    goal.reached
-      ? C.card({ tone: 'green', label: 'Цель достигнута', title: 'Завтрак для команды в понедельник', note: 'Пример; решает компания. Его получают все курьеры магазина.' })
-      : C.card({ tone: 'green', label: 'Если цель будет достигнута', title: 'Завтрак для команды в понедельник', note: `Сейчас ${now}. Пример; решает компания.` }),
-    C.praise(s.praise),
-    C.note('Цель магазина одинаковая каждую неделю. Считается доля заказов без замечаний, а не их количество. Вклад отдельных курьеров не показывается.', 'team'),
+    C.feed({ items, isNew: isFresh(state), limit: ui.feedAll ? null : FEED_DAYS, rows: d.rows, appeals: state.appeals }),
+    C.rulesLink(),
   ].join('');
 }
 
 /* ─────────────────────────── ВЫХОДЫ ─────────────────────────── */
 
-function slots(s: Snapshot, state: AppState): string {
-  const a = s.access;
-  const r = RULES.reliability;
-  const weeks = count(r.windowWeeks, 'неделю', 'недели', 'недель');
-  const parts: string[] = [C.unlock(a.state, a.title, a.sub)];
+function slots(state: AppState): string {
+  const s = state.snapshot;
+  const next = state.nextExit;
+  const exit = C.exitCard({
+    exit: next,
+    others: state.exits.filter((e) => e !== next),
+    remind: state.reminder && next && state.reminder.exit.at === next.at ? state.reminder.kind : null,
+    hours: REMINDERS.hours,
+    category: state.category,
+  });
 
-  if (a.hold) parts.push(C.unlock('paused', 'Планирование новых выходов приостановлено', a.hold.text));
-  if (a.warning) parts.push(C.note(C.esc(a.warning), 'alert', 'warn'));
-  if (a.state === 'paused') parts.push(C.recover(a));
-  // Пауза касается только новых выходов: то, что уже выбрано, никуда не девается
-  if ((a.state === 'paused' || a.hold) && state.mySlots.length > 0) {
-    parts.push(C.note('Уже выбранные выходы остаются за тобой.', 'shield'));
+  if (state.category !== 'self') {
+    return [C.assigned(state.category), exit, C.reliability(s.access, state.category)].join('');
   }
-
-  parts.push(C.exitCard(state.nextExit));
-  parts.push(C.weekExits(state.exits));
-  parts.push(C.slots('Следующая неделя', state.slots));
-
-  if (s.isRookie) {
-    parts.push(C.card({
-      tone: 'green', label: `Первые ${count(s.rookieShifts, 'смена', 'смены', 'смен')}`, title: 'Раннее планирование без условий',
-      note: 'В первые недели удобное расписание особенно важно, поэтому новички планируют выходы вместе с самыми надёжными курьерами.',
-    }));
-  }
-
-  parts.push(C.stats('Надёжность выходов', [
-    { k: `Запланировано за ${weeks}`, v: fmtHalf(a.booked) },
-    { k: 'Отработано', v: fmtHalf(a.kept) },
-    { k: 'Доля', v: a.pct === null ? '—' : `${a.pct}% при пороге ${a.thresholdPct}%` },
-  ],
-    a.spare.text,
-    `Отмена не позже чем за ${count(r.freeCancelHours, 'час', 'часа', 'часов')} до выхода бесплатная. Более поздняя отмена считается как половина пропуска. Порог одинаковый для всех курьеров.`));
-
-  parts.push(C.card({
-    label: 'Что не учитывается', title: 'Пропуски не по твоей вине',
-    note: 'Выход отменила компания, сбой приложения, штормовое предупреждение, инцидент или болезнь. Укажи причину в «Не по моей вине».',
-  }));
-  parts.push(C.rulesLink());
-
-  return parts.join('');
-}
-
-/* ─────────────────────────── ЛЕНТА ─────────────────────────── */
-
-function feedScreen(s: Snapshot, unread: number, state: AppState): string {
-  const wins = s.feed.filter((f) => f.kind === 'badge' || f.kind === 'level' || f.kind === 'access').length;
-
   return [
-    C.rulesLink(`Правила · версия ${RULES.version}. Что изменилось`),
-    C.card({
-      tone: unread > 0 ? 'green' : 'flat',
-      label: 'За неделю',
-      title: unread > 0
-        ? count(unread, 'новое событие', 'новых события', 'новых событий')
-        : 'Всё просмотрено',
-      note: wins > 0
-        ? `Среди них ${count(wins, 'веха', 'вехи', 'вех')}: знаки, уровень и раннее планирование отмечены отдельно.`
-        : 'Вех пока нет. Они появятся, когда ты получишь знак, поднимется уровень или изменится раннее планирование.',
-    }),
-    C.nudges(s.nudges),
-    C.feed(s.feed, (row) => isNewRow(row, state)),
-    C.note('В ленте видно всё, что произошло за неделю, включая полученные знаки и изменения раннего планирования.'),
+    C.planning(s.access, s.isRookie),
+    exit,
+    C.nextWeek(state.slots),
+    C.reliability(s.access, state.category),
   ].join('');
 }
 
-/* ─────────────────────────── СБОРКА ─────────────────────────── */
+/* ─────────────────────────── СБОРКА ЭКРАНА ─────────────────────────── */
 
-export function renderScreen(state: AppState, screen: ScreenId): string {
+export function renderScreen(state: AppState, ui: Ui): string {
+  switch (state.screen) {
+    case 'slots': return slots(state);
+    case 'available': return C.stub('В действующем приложении здесь заказы, которые можно взять.');
+    case 'picking': return C.stub('В действующем приложении здесь сборка заказов.');
+    case 'profile': return profile(state);
+    case 'progress': return progress(state, ui);
+    case 'team': return team(state);
+    case 'feed': return feedScreen(state, ui);
+    default: return week(state, ui);
+  }
+}
+
+/** Напоминание о выходе на любом экране, кроме «Выходов»: там оно встроено в карточку выхода. */
+export function renderReminder(state: AppState): string {
+  if (!state.reminder || state.screen === 'slots') return '';
+  return C.reminderBar(state.reminder.kind, state.reminder.exit, REMINDERS.hours, 'slots');
+}
+
+/** Какая шторка открыта. Вопрос о выходе важнее остальных: он появляется поверх. */
+export function sheetKey(state: AppState): string | null {
+  return state.ask ? `ask:${state.ask.kind}` : state.sheet;
+}
+
+export function renderSheet(state: AppState): string {
   const s = state.snapshot;
-  const rookie = s.isRookie;
-  switch (screen) {
-    case 'feed': return notices(state) + feedScreen(s, state.freshFeed, state);
-    case 'progress': return notices(state) + progress(s, rookie);
-    case 'league': return notices(state) + league(s);
-    case 'team': return notices(state) + team(s, rookie);
-    case 'slots': return notices(state) + slots(s, state);
-    default: return notices(state) + shift(s, rookie, state);
+  if (state.ask) {
+    const ask = state.ask;
+    return C.askSheet({
+      ask,
+      exit: ask.kind === 'release' ? null : state.exits.find((e) => e.at === ask.at) ?? null,
+      slot: ask.kind === 'release' ? state.slots.find((x) => x.day === ask.day) ?? null : null,
+      paused: s.access.state === 'paused',
+    });
+  }
+  switch (state.sheet) {
+    case 'appeal':
+      return C.appealSheet({ items: disputesOf(state).rows, appeals: state.appeals, picked: state.picked, category: state.category });
+    case 'rules': return C.rulesSheet(state.category);
+    case 'reliability': return C.reliabilitySheet(s.access, state.category, s.rookieShifts);
+    default: return '';
   }
 }

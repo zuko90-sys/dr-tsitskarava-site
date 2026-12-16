@@ -8,7 +8,7 @@ import { DECLINE_TEMPLATES, NOTE_MAX, cleanNote, disputable, excusesFor, ownQueu
 import { CURATOR_QUEUE, NEXT_WEEK, ROOKIE_LESSONS, SCENARIOS, STORE_APPEALS, exitHours, exitStart, scenarioById } from './scenarios';
 import {
   REMINDERS, TOUR_STEPS,
-  ackIncident, approveAppeal, askCancelExit, can, cancelExit, closeSheet, colleagueTook, confirmAsk, confirmExit,
+  ackIncident, approveAppeal, askCancelExit, askHandExit, can, cancelExit, closeSheet, colleagueTook, confirmAsk, confirmExit,
   contest, decideQueue, declineAppeal, dismissAsk, getState, handExit, isNewDecision, isNewRow, loadString,
   nextDay, openSheet, passLesson, pickDispute, pickSlot, pushEvent, releaseSlot, remind, resetScenario, saveString,
   setCategory, setPanel, setRole, setScenario, setScreen, setTourStep, takeRest, today, toggleLeague, toggleSlot,
@@ -405,6 +405,20 @@ describe('запланированные выходы и инструменты 
     expect(confirmAsk()).toBe(true);
     expect(st().ask).toBeNull();
     expect(exit('Пт').status).toBe('late');
+  });
+
+  it('передача спрашивает подтверждение: без ответа «да» выход не передаётся', () => {
+    expect(askHandExit('Вс')).toBe(false);       // такого выхода нет
+    expect(askHandExit('Пт')).toBe(true);
+    expect(st().ask).toEqual({ kind: 'hand', at: 'Пт' });
+    dismissAsk();
+    expect(exit('Пт').status).toBe('planned');
+    askHandExit('Пт');
+    expect(confirmAsk()).toBe(true);
+    expect(st().ask).toBeNull();
+    expect(exit('Пт').status).toBe('handing');
+    // Выход уже передаётся: спрашивать второй раз не о чем
+    expect(askHandExit('Пт')).toBe(false);
   });
 
   it('после шести рабочих дней подряд завтрашний выход отменяется бесплатно, один раз и на свой день', () => {
@@ -1193,7 +1207,7 @@ describe('роль, категория курьера, панель и марш�
   beforeEach(() => start('steady'));
 
   it('по умолчанию: курьер, самозанятый, открыта вкладка «Что посмотреть», маршрут не начат', () => {
-    expect(st()).toMatchObject({ role: 'courier', category: 'self', panel: 'tour', tourStep: null, screen: 'shift' });
+    expect(st()).toMatchObject({ role: 'courier', category: 'self', panel: 'tour', tourStep: null, screen: 'week' });
   });
 
   it('переключаются и не принимают чужих значений', () => {
@@ -1207,7 +1221,7 @@ describe('роль, категория курьера, панель и марш�
     setRole('boss' as never);
     setCategory('robot' as never);
     setPanel('all' as never);
-    setScreen('profile' as never);
+    setScreen('league' as never);
     setTourStep(TOUR_STEPS);
     setTourStep(-1);
     setTourStep(1.5);
@@ -1249,7 +1263,7 @@ describe('восстановление из хранилища', () => {
 
   /** Показ начался заново: сценарий по умолчанию, без единого действия. */
   const expectFresh = (): void => {
-    expect(st()).toMatchObject({ scenarioId: 'steady', screen: 'shift', role: 'courier', category: 'self', panel: 'tour', tourStep: null });
+    expect(st()).toMatchObject({ scenarioId: 'steady', screen: 'week', role: 'courier', category: 'self', panel: 'tour', tourStep: null });
     expect(st().events).toBe(scenarioById('steady').events);
     expect(st().canUndo).toBe(false);
     expect(st().appeals).toEqual([]);
@@ -1326,7 +1340,7 @@ describe('восстановление из хранилища', () => {
   it('неизвестные сценарий, экран, роль, категория, вкладка и шаг маршрута не принимаются', () => {
     const bad: Record<string, unknown>[] = [
       { scenarioId: 'zzz' }, { scenarioId: 7 },
-      { screen: 'profile' }, { screen: '<img src=x onerror=alert(1)>' }, { screen: null },
+      { screen: 'league' }, { screen: 'shift' }, { screen: '<img src=x onerror=alert(1)>' }, { screen: null },
       { role: 'boss' }, { category: 'robot' }, { panel: 'all' },
       { tourStep: TOUR_STEPS }, { tourStep: -1 }, { tourStep: '2' }, { tourStep: 1.5 },
       { seen: null }, { seen: { events: -1, decisions: 0 } }, { seen: { events: 1 } },
@@ -1420,7 +1434,7 @@ describe('непросмотренные записи ленты', () => {
   beforeEach(() => start('steady'));
 
   /** Открыть ленту и закрыть её: всё считается просмотренным. */
-  const readAll = (): void => { setScreen('feed'); setScreen('shift'); };
+  const readAll = (): void => { setScreen('feed'); setScreen('week'); };
 
   it('к началу показа не просмотрено только то, что пришло после последней доставки дня', () => {
     for (const sc of SCENARIOS) {
@@ -1454,7 +1468,7 @@ describe('непросмотренные записи ленты', () => {
     expect(snap().feed.slice(0, unread).every((f) => isNewRow(f))).toBe(true);
     expect(snap().feed.slice(unread).some((f) => isNewRow(f))).toBe(false);
 
-    setScreen('shift');
+    setScreen('week');
     expect(st().freshFeed).toBe(0);
     expect(st().freshFrom).toBeNull();
     expect(snap().feed.some((f) => isNewRow(f))).toBe(false);
@@ -1505,7 +1519,7 @@ describe('непросмотренные записи ленты', () => {
     expect(st().unreadFeed).toBe(0);
     expect(st().freshFeed).toBe(lit + 1);
     expect(isNewRow(snap().feed[0])).toBe(true);
-    setScreen('shift');
+    setScreen('week');
     expect(st().unreadFeed).toBe(0);
   });
 

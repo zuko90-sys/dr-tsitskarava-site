@@ -27,13 +27,23 @@ import {
 
 /* ─────────────────────────── НАВИГАЦИЯ И ЗРИТЕЛЬ ─────────────────────────── */
 
-export const SCREENS = ['shift', 'feed', 'progress', 'league', 'team', 'slots'] as const;
+/**
+ * Экраны телефона. Четыре вкладки как в действующем приложении: «Выходы» (slots),
+ * «Доступные» (available), «Сборка» (picking), «Профиль» (profile). Раздел
+ * «Мой прогресс» открывается из профиля, в нём четыре экрана: «Неделя» (week),
+ * «Прогресс» (progress), «Команда» (team), «События» (feed).
+ */
+export const SCREENS = ['slots', 'available', 'picking', 'profile', 'week', 'progress', 'team', 'feed'] as const;
 export type ScreenId = (typeof SCREENS)[number];
+
+/** Экран, с которого начинается показ: «Профиль → Мой прогресс → Неделя». */
+export const HOME_SCREEN: ScreenId = 'week';
 
 /** Экран с лентой событий. Пока он на виду, записи считаются просмотренными. */
 export const FEED_SCREEN: ScreenId = 'feed';
 
-export type SheetId = 'appeal' | 'rules';
+/** Шторки: «Не по моей вине», «Правила» и «Как считается надёжность». */
+export type SheetId = 'appeal' | 'rules' | 'reliability';
 
 /** Кто смотрит страницу: курьер в телефоне, куратор магазина или руководитель. */
 export const ROLES = ['courier', 'curator', 'manager'] as const;
@@ -55,7 +65,9 @@ export type Ask =
   /** Отпустить свой выход следующей недели. */
   | { kind: 'release'; day: string }
   /** Отменить выход этой недели. */
-  | { kind: 'cancel'; at: string };
+  | { kind: 'cancel'; at: string }
+  /** Передать выход этой недели коллеге. */
+  | { kind: 'hand'; at: string };
 
 interface Nav {
   scenarioId: string;
@@ -612,7 +624,7 @@ const DEFAULT_SCENARIO = 'steady';
 
 function freshNav(scenarioId: string): Nav {
   return {
-    scenarioId, screen: 'shift', role: 'courier', category: 'self', panel: 'tour', tourStep: null,
+    scenarioId, screen: HOME_SCREEN, role: 'courier', category: 'self', panel: 'tour', tourStep: null,
     sheet: null, picked: null, ask: null,
   };
 }
@@ -1133,11 +1145,20 @@ export function askCancelExit(at: string): boolean {
   return true;
 }
 
+/** Спросить курьера, передавать ли выход коллеге: перед передачей он видит, что будет дальше. */
+export function askHandExit(at: string): boolean {
+  if (!state.exits.some((e) => e.at === at && e.active && e.status !== 'handing')) return false;
+  setAsk({ kind: 'hand', at });
+  return true;
+}
+
 /** Курьер ответил «да»: выполнить то, о чём спрашивали. */
 export function confirmAsk(): boolean {
   const ask = nav.ask;
   if (ask === null) return false;
-  const done = ask.kind === 'cancel' ? cancelExit(ask.at) : releaseSlot(ask.day);
+  const done = ask.kind === 'cancel' ? cancelExit(ask.at)
+    : ask.kind === 'hand' ? handExit(ask.at)
+      : releaseSlot(ask.day);
   if (!done) setAsk(null);
   return done;
 }
