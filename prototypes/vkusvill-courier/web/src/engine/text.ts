@@ -21,6 +21,10 @@ export const fmtRating = (r: number): string => r.toFixed(2).replace('.', ',');
 /** Число с половинкой по-русски: 9,5. */
 export const fmtHalf = (n: number): string => String(n).replace('.', ',');
 
+/** Часы словами: «8 часов», «7,5 часа». */
+export const fmtHours = (h: number): string =>
+  (Number.isInteger(h) ? count(h, 'час', 'часа', 'часов') : `${fmtHalf(h)} часа`);
+
 /**
  * Подставляет числа из правил в текст правила.
  * «{need}» заменяется числом, «{need:смена|смены|смен}» заменяется числом

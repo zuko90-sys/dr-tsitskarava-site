@@ -1,70 +1,88 @@
 import type { Core } from './engine';
-import { cap, count, fmtRating, low } from './text';
+import { cap, count, fmtHours, fmtRating, low, plural } from './text';
 import type { FeedEntry, Nudge, RulesConfig } from './types';
 
 /**
- * Неделя словами. Три-пять предложений, собранных из того же снимка, что
- * и экраны: цифры здесь не могут разойтись с кольцом и лентой.
+ * Неделя словами. Несколько коротких предложений из того же снимка, что
+ * и экраны: числа здесь не могут разойтись с кольцом и лентой.
  *
- * Никакого ИИ: шаблон. Если когда-нибудь текст будет переформулировать
- * языковая модель, на вход ей пойдёт ровно этот абзац, а не сырые данные —
- * чтобы она не смогла сказать ничего, чего нет в журнале.
+ * Это шаблон, а не языковая модель. Начало сводки (summaryLead) экран
+ * показывает сразу, остальное открывается по «подробнее».
  */
-export function summarize(core: Core, feed: FeedEntry[], nudges: Nudge[], rules: RulesConfig): string {
+export function summarize(
+  core: Core, feed: FeedEntry[], nudges: Nudge[], rules: RulesConfig,
+): { summary: string; summaryLead: string } {
   const c = core.counters;
-  const parts: string[] = [];
+  const lead: string[] = [];
+  const more: string[] = [];
 
   if (c.shifts === 0 && c.deliveries === 0) {
-    parts.push('Смен на этой неделе ещё не было.');
+    lead.push('Смен на этой неделе ещё не было.');
+  } else if (c.shifts === 0) {
+    lead.push('Первая смена недели ещё идёт.');
   } else {
-    const rating = core.rating === null ? 'оценок пока нет' : `средняя оценка ${fmtRating(core.rating)}`;
-    parts.push(`${cap(count(c.shifts, 'смена', 'смены', 'смен'))}, ${count(c.deliveries, 'доставка', 'доставки', 'доставок')}, ${rating}.`);
+    const closed = `${plural(c.shifts, 'Закрыта', 'Закрыто', 'Закрыто')} ${count(c.shifts, 'смена', 'смены', 'смен')}`;
+    lead.push(core.rating === null ? `${closed}.` : `${closed}, средняя оценка ${fmtRating(core.rating)}.`);
+    lead.push(`Балл смены ${core.shiftScore} из ${rules.score.max}.`);
   }
 
   const issues: string[] = [];
   if (c.missedSlots > 0) issues.push(count(c.missedSlots, 'пропущенный выход', 'пропущенных выхода', 'пропущенных выходов'));
-  if (c.damageComplaints > 0) issues.push(`${count(c.damageComplaints, 'жалоба', 'жалобы', 'жалоб')} на упаковку`);
-  if (c.lowRatings >= 2) issues.push(`${count(c.lowRatings, 'оценка', 'оценки', 'оценок')} ниже четырёх`);
+  if (c.lateCancels > 0) issues.push(count(c.lateCancels, 'поздняя отмена', 'поздние отмены', 'поздних отмен'));
+  if (c.damageComplaints > 0) issues.push(`${count(c.damageComplaints, 'жалоба', 'жалобы', 'жалоб')} на повреждение`);
+  if (c.otherComplaints > 0) issues.push(count(c.otherComplaints, 'другая жалоба', 'другие жалобы', 'других жалоб'));
+  if (c.lowRatings > 0) issues.push(count(c.lowRatings, 'низкая оценка', 'низкие оценки', 'низких оценок'));
+  if (issues.length > 0) more.push(`За неделю: ${issues.join(', ')}.`);
 
-  const windowPhrase = core.access.reason === 'newcomer'
-    ? `первые ${rules.rookieShifts} смен тебя ни с кем не сравнивают`
-    : core.access.state === 'open'
-      ? 'раннее планирование выходов открыто'
-      : 'раннее планирование выходов на паузе';
-
-  parts.push(issues.length > 0
-    ? `${cap(issues.join(', '))}. Балл недели ${core.weekPoints}, ${windowPhrase}.`
-    : `Балл недели ${core.weekPoints}, ${windowPhrase}.`);
-
-  // Сравнение только с собой: чужих цифр в сводке нет
-  if (core.self.average !== null && !core.isRookie) {
-    parts.push(`Твоё среднее за прошлые недели — ${core.self.average}.`);
+  // Раннее планирование зависит только от надёжности выходов, поэтому причина названа рядом
+  const a = core.access;
+  if (a.reason === 'newcomer') {
+    more.push(`Первые ${count(core.rookieShifts, 'смена', 'смены', 'смен')} тебя ни с кем не сравнивают. Раннее планирование открыто.`);
+  } else if (a.reason === 'reliable') {
+    more.push(a.pct === null ? 'Раннее планирование открыто.' : `Раннее планирование открыто: надёжность выходов ${a.pct}%.`);
+  } else if (a.reason === 'spare') {
+    more.push(`Раннее планирование открыто: действует запасной пропуск. Надёжность выходов ${a.pct}% при пороге ${a.thresholdPct}%.`);
+  } else {
+    const n = a.toRecover;
+    more.push(`Раннее планирование на паузе: надёжность выходов ${a.pct}% при пороге ${a.thresholdPct}%. `
+      + `${plural(n, 'Нужен', 'Нужно', 'Нужно')} ещё ${count(n, 'выход', 'выхода', 'выходов')} без пропуска.`);
   }
+  if (a.warning) more.push(a.warning);
+  if (a.hold) more.push(a.hold.text);
 
   if (c.excused > 0) {
-    parts.push(`${cap(count(c.excused, 'событие не учтено', 'события не учтены', 'событий не учтены'))}: подтверждено, что не по твоей вине.`);
+    more.push(`${cap(count(c.excused, 'событие не учтено', 'события не учтены', 'событий не учтено'))}: причина принята.`);
   }
-  if (c.incidents > 0) parts.push('Инцидент баллов не отнял и знаков не обнулил.');
+  if (c.incidents > 0) {
+    more.push('Инцидент на балл и знаки не повлиял.');
+    if (c.autoExcused > 0) {
+      more.push(`${cap(count(c.autoExcused, 'событие', 'события', 'событий'))} за этот день `
+        + `${plural(c.autoExcused, 'не учтено', 'не учтены', 'не учтено')} без заявки.`);
+    }
+  }
 
-  // Вехи — в хронологическом порядке, лента хранит их новыми сверху
-  const wins = [...feed].reverse().flatMap((f) => {
-    if (f.kind === 'badge') return [low(f.text)];
-    if (f.kind === 'level') return [low(f.text)];
-    if (f.kind === 'goal') return ['цель недели'];
-    return [];
+  // Вехи идут по порядку, а лента хранит их новыми сверху
+  const chrono = [...feed].reverse();
+  const badges = chrono.flatMap((f) => {
+    const name = f.kind === 'badge' ? /^Знак («[^»]+»)$/.exec(f.text) : null;
+    return name ? [name[1]] : [];
   });
-  if (wins.length > 0) parts.push(`Закрыто за неделю: ${wins.join(', ')}.`);
+  if (badges.length > 0) more.push(`${plural(badges.length, 'Новый знак', 'Новые знаки', 'Новые знаки')}: ${badges.join(', ')}.`);
+  for (const f of chrono) if (f.kind === 'level') more.push(`${f.text}.`);
 
-  // Ближе всего — порог с наибольшей долей пройденного
-  const next = [...nudges].sort((a, b) => b.pct - a.pct)[0];
-  if (next) {
-    const what = next.text === core.goal.title ? 'цель недели' : low(next.text);
-    parts.push(`Ближе всего: ${what}, ${low(next.detail)}.`);
+  // Про паузу уже сказано выше, поэтому здесь только уровень и знак
+  const next = nudges.find((n) => n.kind !== 'access');
+  if (next?.kind === 'level') {
+    more.push(`${next.text} ${plural(next.left, 'осталась', 'осталось', 'осталось')} ${count(next.left, 'смена', 'смены', 'смен')}.`);
+  } else if (next) {
+    more.push(`Скоро ${low(next.text)}: ${next.detail}.`);
   }
 
-  if (core.load.rest) {
-    parts.push(`${cap(count(core.load.daysInRow, 'день', 'дня', 'дней'))} подряд. Пора отдохнуть: завтрашний выход сегодня можно отменить бесплатно.`);
+  if (core.load.restReason === 'days') {
+    more.push(`${cap(count(core.load.daysInRow, 'день', 'дня', 'дней'))} подряд. Пора отдохнуть: завтрашний выход можно отменить бесплатно.`);
+  } else if (core.load.restReason === 'hours') {
+    more.push(`${cap(fmtHours(core.load.hours))} за неделю. Пора отдохнуть.`);
   }
 
-  return parts.join(' ');
+  return { summary: [...lead, ...more].join(' '), summaryLead: lead.join(' ') };
 }

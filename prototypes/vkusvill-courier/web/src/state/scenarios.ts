@@ -1,64 +1,88 @@
-import type { ComplimentId, CourierEvent, EvaluateContext } from '../engine/types';
+import type { BadgeCarry, ComplimentId, CourierEvent, EvaluateContext, ExcuseId } from '../engine/types';
+
+/**
+ * Что система знает о дне сама: сбой приложения, штормовое предупреждение,
+ * поздняя сборка заказов, отмена выхода компанией. По этим данным она
+ * подтверждает причину «не по моей вине». Инцидента здесь нет: он записан
+ * в журнале событий.
+ */
+export interface SystemFact {
+  at: string;
+  /** Причина, которую подтверждает эта запись. */
+  excuse: Extract<ExcuseId, 'company' | 'store_delay' | 'app_failure' | 'weather'>;
+  /** Что нашла система, для строки «Подтверждено: …». */
+  found: string;
+}
+
+/** Выход, запланированный на оставшиеся дни текущей недели. */
+export interface PlannedExit {
+  at: string;
+  time: string;
+}
 
 export interface Scenario {
   id: string;
   label: string;
   ctx: EvaluateContext;
+  /** Журнал недели. Заканчивается вечером дня today: смена этого дня закрыта. */
   events: CourierEvent[];
+  /** Сегодняшний день сценария. */
+  today: string;
+  /** Данные системы по дням недели. */
+  facts: SystemFact[];
+  /** Запланированные выходы на дни после today. */
+  planned: PlannedExit[];
 }
 
 interface Day {
-  incident?: boolean;
-  /** Тест по правилам движения — до первого слота: без него к заказам не допускают. */
+  /** Тест по правилам движения сдают до первого выхода: без него к заказам не допускают. */
   pdd?: boolean;
-  /** ok — вышел; warned — отказался вовремя; late — отказался позже срока; missed — не пришёл. */
+  /** ok: вышел; warned: отменил вовремя; late: отменил позже срока; missed: не вышел. */
   slot?: 'ok' | 'missed' | 'warned' | 'late';
   deliveries?: number;
-  /** Жалоба и повреждённая доставка идут после чистых. */
+  incident?: boolean;
+  /** Жалобы на повреждение. В журнале идут после доставок, к которым относятся. */
   damaged?: number;
   fives?: number;
-  fours?: number;
-  threes?: number;
-  /** Пятёрки с комплиментом. Идут после обычных, чтобы лента сворачивала пятёрки в одну строку. */
+  /** Пятёрки с комплиментом. */
   compliments?: ComplimentId[];
-  /** Пройденные уроки — по названию. */
-  lessons?: string[];
-  /** Спасибо от коллег — с именем и словами, как их написали. */
-  kudos?: { from: string; text: string }[];
-  tare?: 'all' | 'partial';
+  fours?: number;
+  twos?: number;
+  ones?: number;
   helped?: number;
   mentored?: number;
+  /** Пройденные уроки, по названию. */
+  lessons?: string[];
+  /** Спасибо от коллег: имя и слова. */
+  kudos?: { from: string; text: string }[];
+  tare?: 'all' | 'partial';
+  /** clean: смена закрыта без замечаний магазина; noted: магазин оставил замечание. */
   shift?: 'clean' | 'noted';
   hours?: number;
 }
 
-/**
- * Один день журнала. Порядок внутри дня не случайный: он определяет,
- * в какой момент закроется знак или цель, а значит и то, что попадёт в ленту.
- */
+/** Один день журнала. Порядок внутри дня определяет, когда в ленте появится знак. */
 function day(at: string, d: Day): CourierEvent[] {
   const out: CourierEvent[] = [];
-  const rep = (n: number, make: () => CourierEvent) => {
+  const rep = (n: number, make: () => CourierEvent): void => {
     for (let i = 0; i < n; i++) out.push(make());
   };
 
-  if (d.incident) out.push({ type: 'incident', at });
   if (d.pdd) out.push({ type: 'pdd_test', at });
   if (d.slot === 'ok') out.push({ type: 'slot_attended', at });
   if (d.slot === 'missed') out.push({ type: 'slot_missed', at, warnedAhead: false });
   if (d.slot === 'warned') out.push({ type: 'slot_missed', at, warnedAhead: true });
   if (d.slot === 'late') out.push({ type: 'slot_missed', at, warnedAhead: true, late: true });
 
-  rep(d.deliveries ?? 0, () => ({ type: 'delivery', at, clean: true }));
-  for (let i = 0; i < (d.damaged ?? 0); i++) {
-    out.push({ type: 'complaint', at, kind: 'damage' });
-    out.push({ type: 'delivery', at, clean: false });
-  }
+  rep(d.deliveries ?? 0, () => ({ type: 'delivery', at }));
+  if (d.incident) out.push({ type: 'incident', at });
+  rep(d.damaged ?? 0, () => ({ type: 'complaint', at, kind: 'damage' }));
 
   rep(d.fives ?? 0, () => ({ type: 'rating', at, stars: 5 }));
   for (const compliment of d.compliments ?? []) out.push({ type: 'rating', at, stars: 5, compliment });
   rep(d.fours ?? 0, () => ({ type: 'rating', at, stars: 4 }));
-  rep(d.threes ?? 0, () => ({ type: 'rating', at, stars: 3 }));
+  rep(d.twos ?? 0, () => ({ type: 'rating', at, stars: 2 }));
+  rep(d.ones ?? 0, () => ({ type: 'rating', at, stars: 1 }));
 
   rep(d.helped ?? 0, () => ({ type: 'helped', at }));
   rep(d.mentored ?? 0, () => ({ type: 'mentored', at }));
@@ -73,8 +97,11 @@ function day(at: string, d: Day): CourierEvent[] {
 
 const week = (days: [string, Day][]): CourierEvent[] => days.flatMap(([at, d]) => day(at, d));
 
+/* Все три журнала заканчиваются вечером четверга: смена четверга закрыта. */
+const TODAY = 'Чт';
+
 /* ─────────────────── Первые смены ─────────────────── */
-/* Айгуль, четвёртая смена. Её ни с кем не сравнивают, раннее окно открыто. */
+/* Айгуль, первая неделя: четыре смены из тридцати. Её ни с кем не сравнивают. */
 const rookie = week([
   ['Пн', { pdd: true, slot: 'ok', deliveries: 7, fives: 3, lessons: ['Как сдать тару в конце смены'], tare: 'all', shift: 'clean', hours: 6 }],
   ['Вт', { slot: 'ok', deliveries: 7, fives: 2, fours: 1, tare: 'all', shift: 'clean', hours: 6 }],
@@ -83,29 +110,50 @@ const rookie = week([
 ]);
 
 /* ─────────────────── Ровная неделя ─────────────────── */
-/* Ислам, пять смен из пяти, ни одного пропуска. */
+/* Ислам, четыре смены из четырёх, ни одного пропуска. На этой неделе получен знак «Свой район». */
 const steady = week([
-  ['Пн', { slot: 'ok', deliveries: 13, fives: 6, compliments: ['polite'], tare: 'all', shift: 'clean', hours: 7 }],
-  ['Вт', { slot: 'ok', deliveries: 13, fives: 6, tare: 'all', helped: 1, kudos: [{ from: 'Марина К.', text: 'Спасибо, что забрал мой заказ на Вернадского' }], shift: 'clean', hours: 7 }],
-  ['Ср', { slot: 'ok', deliveries: 13, fives: 6, compliments: ['careful'], lessons: ['Холодовая цепь в жару'], tare: 'all', shift: 'clean', hours: 7 }],
-  ['Чт', { slot: 'ok', deliveries: 12, fives: 6, fours: 1, tare: 'all', helped: 1, kudos: [{ from: 'Тимур А.', text: 'Выручил с холодильником, я бы не успел' }], shift: 'clean', hours: 7 }],
-  ['Пт', { slot: 'ok', deliveries: 13, fives: 5, compliments: ['tare'], tare: 'all', shift: 'clean', hours: 7 }],
+  ['Пн', { slot: 'ok', deliveries: 13, fives: 4, compliments: ['polite'], tare: 'all', shift: 'clean', hours: 7 }],
+  ['Вт', { slot: 'ok', deliveries: 13, fives: 4, helped: 1, kudos: [{ from: 'Марина К.', text: 'Спасибо, что забрал мой заказ' }], tare: 'all', shift: 'clean', hours: 7 }],
+  ['Ср', { slot: 'ok', deliveries: 13, fives: 3, compliments: ['careful'], fours: 1, lessons: ['Холодовая цепь в жару'], tare: 'all', shift: 'clean', hours: 7 }],
+  ['Чт', { slot: 'ok', deliveries: 12, fives: 3, fours: 1, helped: 1, kudos: [{ from: 'Тимур А.', text: 'Выручил с холодильником, я бы не успел' }], tare: 'all', shift: 'clean', hours: 7 }],
 ]);
 
 /* ─────────────────── Просевшая неделя ─────────────────── */
-/* Тот же Ислам: три смены из пяти, падение, три жалобы на упаковку. */
+/*
+ * Тот же Ислам в другую неделю: пропущенный выход во вторник, падение в среду,
+ * жалоба и низкие оценки в четверг. Жалобы и оценка за среду не учитываются
+ * без заявки. Остальное можно оспорить: пропуск вторника подтвердит система
+ * (выход перенесла компания), оценку четверга тоже (заказы собирали с опозданием),
+ * жалобу четверга разберёт куратор.
+ */
 const dip = week([
-  ['Пн', { slot: 'ok', deliveries: 18, fives: 12, kudos: [{ from: 'Женя Л.', text: 'Спасибо за подмену в субботу' }], tare: 'all', shift: 'clean', hours: 10 }],
+  ['Пн', { slot: 'ok', deliveries: 16, fives: 4, kudos: [{ from: 'Женя Л.', text: 'Спасибо за подмену в субботу' }], tare: 'all', shift: 'clean', hours: 9 }],
   ['Вт', { slot: 'missed' }],
-  ['Ср', { slot: 'ok', deliveries: 16, damaged: 1, fives: 6, threes: 2, tare: 'partial', shift: 'noted', hours: 9 }],
-  ['Чт', { slot: 'missed' }],
-  ['Пт', { incident: true, slot: 'ok', deliveries: 14, damaged: 2, fives: 5, threes: 3, tare: 'all', shift: 'noted', hours: 9 }],
+  ['Ср', { slot: 'ok', deliveries: 12, incident: true, damaged: 2, fives: 2, twos: 1, tare: 'all', shift: 'clean', hours: 7 }],
+  ['Чт', { slot: 'ok', deliveries: 15, damaged: 1, fives: 2, fours: 1, twos: 1, ones: 1, tare: 'partial', shift: 'clean', hours: 8 }],
 ]);
 
-/** Что у Ислама накоплено к началу недели. Знаки с окном — число удачных событий в окне. */
-const ISLAM_BADGES = { care: 36, tare: 10, local: 136, pdd: 1, school: 2, mentor: 1, helper: 3, thanks: 7 };
-/** Баллы трёх прошлых недель — для своего среднего и для лиги. */
-const ISLAM_WEEKS = [150, 158, 151];
+/**
+ * Что у Ислама накоплено к началу недели. Знаки первых смен получены давно
+ * и остаются у него. У знаков с окном записаны удачные события и замечания в окне.
+ */
+const ISLAM_BADGES: Record<string, BadgeCarry> = {
+  first_delivery: { done: 1, earned: true },
+  first_shift: { done: 1, earned: true },
+  ten: { done: 10, earned: true },
+  tare_first: { done: 5, earned: true },
+  pdd: { done: 1, earned: true },
+  care: { done: 104, misses: 6, earned: true, total: 1530, tier: 2 },
+  tare: { done: 16, misses: 1, earned: true },
+  local: { done: 150 },
+  school: { done: 2 },
+  mentor: { done: 1 },
+  helper: { done: 3 },
+  thanks: { done: 7 },
+};
+
+/** Балл смены за четыре прошлые недели, шкала 0–100: для своего среднего и для лиги. */
+const ISLAM_WEEKS = [93, 95, 94, 96];
 
 export const SCENARIOS: Scenario[] = [
   {
@@ -113,35 +161,62 @@ export const SCENARIOS: Scenario[] = [
     label: 'Первые смены',
     ctx: { shiftsBefore: 0, workedInRowBefore: 0 },
     events: rookie,
+    today: TODAY,
+    facts: [
+      { at: 'Чт', excuse: 'app_failure', found: 'сбой приложения в четверг днём' },
+    ],
+    planned: [
+      { at: 'Пт', time: '09:00–15:00' },
+      { at: 'Сб', time: '09:00–15:00' },
+    ],
   },
   {
     id: 'steady',
     label: 'Ровная неделя',
     ctx: {
-      shiftsBefore: 63, workedInRowBefore: 0,
+      // В прошлое воскресенье тоже была смена: к вечеру четверга пять рабочих дней подряд
+      shiftsBefore: 118, workedInRowBefore: 1,
       badgesBefore: ISLAM_BADGES, weeksBefore: ISLAM_WEEKS,
-      // Три прошлые недели: все пятнадцать слотов отработаны
-      slotsBefore: { booked: 15, kept: 15 },
+      // Три прошлые недели: все четырнадцать выходов отработаны
+      slotsBefore: { booked: 14, kept: 14 },
     },
     events: steady,
+    today: TODAY,
+    facts: [
+      { at: 'Чт', excuse: 'store_delay', found: 'заказы в четверг вечером собирали с опозданием' },
+    ],
+    planned: [
+      { at: 'Пт', time: '09:00–16:00' },
+      { at: 'Сб', time: '10:00–17:00' },
+    ],
   },
   {
     id: 'dip',
     label: 'Просевшая неделя',
     ctx: {
-      shiftsBefore: 65, workedInRowBefore: 0,
+      shiftsBefore: 118, workedInRowBefore: 0,
       badgesBefore: ISLAM_BADGES, weeksBefore: ISLAM_WEEKS,
-      // В прошлые три недели уже была одна неявка
-      slotsBefore: { booked: 15, kept: 14 },
+      // За прошлые три недели один пропуск уже был: запасной пропуск использован
+      slotsBefore: { booked: 14, kept: 13 },
     },
     events: dip,
+    today: TODAY,
+    facts: [
+      { at: 'Вт', excuse: 'company', found: 'выход во вторник перенесла компания' },
+      { at: 'Ср', excuse: 'weather', found: 'штормовое предупреждение на среду' },
+      { at: 'Чт', excuse: 'store_delay', found: 'заказы в четверг собирали с опозданием' },
+    ],
+    planned: [
+      { at: 'Пт', time: '14:00–20:00' },
+      { at: 'Вс', time: '09:00–15:00' },
+    ],
   },
 ];
 
 export const PROFILE: Record<string, { name: string; initial: string; sub: string; weather: string }> = {
-  rookie: { name: 'Айгуль', initial: 'А', sub: 'Профсоюзная, 43 · 4-я смена', weather: 'Ясно, +18°' },
-  steady: { name: 'Ислам', initial: 'И', sub: 'Профсоюзная, 43 · велосипед', weather: 'Облачно, +14°' },
-  dip: { name: 'Ислам', initial: 'И', sub: 'Профсоюзная, 43 · велосипед', weather: 'Дождь, +6°, скользко' },
+  rookie: { name: 'Айгуль', initial: 'А', sub: 'Даркстор «Примерный»', weather: 'Ясно, +18°' },
+  steady: { name: 'Ислам', initial: 'И', sub: 'Даркстор «Примерный» · велосипед', weather: 'Облачно, +14°' },
+  dip: { name: 'Ислам', initial: 'И', sub: 'Даркстор «Примерный» · велосипед', weather: 'Дождь, +6°' },
 };
 
 export function scenarioById(id: string): Scenario {

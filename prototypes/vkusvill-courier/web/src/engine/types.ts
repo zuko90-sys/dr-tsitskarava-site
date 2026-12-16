@@ -245,6 +245,8 @@ export interface RulesConfig {
     dropWorstBelow: number;
     /** Оценки не выше этой можно оспорить, и они попадают в «Что подтянуть». */
     disputableUpTo: number;
+    /** Оценка ниже этого значения за день инцидента не учитывается без заявки. */
+    lowBelow: number;
   };
   /** Уровни по возрастанию порога. Первый уровень — режим новичка. */
   levels: LevelRule[];
@@ -420,7 +422,10 @@ export interface Nudge {
   text: string;
   detail: string;
   icon: string;
+  /** Сколько пройдено, в процентах. У недостигнутого порога не больше 99. */
   pct: number;
+  /** Сколько осталось: выходов, смен или шагов знака. По этому числу подсказки упорядочены. */
+  left: number;
 }
 
 export interface Snapshot {

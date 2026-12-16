@@ -1,8 +1,8 @@
-import { nextDay } from '../engine/days';
+import { DAY_ORDER, nextDay } from '../engine/days';
 import { evaluate, isExcused } from '../engine/engine';
 import { RULES } from '../engine/rules';
 import type { CourierEvent, ExcuseId, Snapshot } from '../engine/types';
-import { disputable, excusesFor, shiftAppeals, type Appeal } from './appeals';
+import { disputable, excusesFor, shiftAppeals, systemFinds, type Appeal } from './appeals';
 import { PROFILE, scenarioById, type Scenario } from './scenarios';
 
 export type SheetId = 'appeal' | 'rules';
@@ -34,9 +34,9 @@ export interface AppState {
 
 type Listener = (state: AppState) => void;
 
-// v2: правила 1.2 поменяли состав событий и смысл знаков — старый сохранённый
-// журнал под них не подходит, проще начать со сценария заново.
-const KEY = 'vv-courier-prototype-v2';
+// v3: правила 1.3 поменяли журналы сценариев и состав событий. Старый
+// сохранённый журнал под них не подходит, проще начать со сценария заново.
+const KEY = 'vv-courier-prototype-v3';
 
 /** Что новичок уже освоил к четвёртой смене сценария. */
 const CHECKLIST_START = [0, 1, 2, 3];
@@ -189,19 +189,28 @@ export function setScreen(screen: string): void {
   commit(build({ ...draft(), screen, seen: seenFeed }));
 }
 
-/**
- * День для нового события. Закрытая смена завершает день: всё, что подано
- * после неё, относится уже к следующему. Иначе один и тот же день появлялся
- * бы в ленте дважды, а «дни подряд» нельзя было бы набрать вообще.
- */
-export function today(events: CourierEvent[] = state.events): string {
-  if (events.length === 0) return 'Пн';
+/** Последний день недели. После его закрытой смены неделя закончена. */
+const LAST_DAY = DAY_ORDER[DAY_ORDER.length - 1];
+
+/** Неделя закончена: смена воскресенья закрыта. Новый день в этом журнале не начинается. */
+export function weekOver(events: CourierEvent[] = state.events): boolean {
   const last = events[events.length - 1];
-  return last.type === 'shift_closed' ? nextDay(last.at) : last.at;
+  return last !== undefined && last.type === 'shift_closed' && last.at === LAST_DAY;
 }
 
-/** Добавить событие руками — так проверяется, что движок реально считает. */
+/**
+ * День для нового события. Закрытая смена завершает день: всё, что подано
+ * после неё, относится уже к следующему. После воскресенья следующего дня нет.
+ */
+export function today(events: CourierEvent[] = state.events): string {
+  if (events.length === 0) return DAY_ORDER[0];
+  const last = events[events.length - 1];
+  return last.type === 'shift_closed' && last.at !== LAST_DAY ? nextDay(last.at) : last.at;
+}
+
+/** Добавить событие руками: так проверяется, что движок считает из журнала. */
 export function pushEvent(event: CourierEvent): void {
+  if (weekOver()) return;
   const next = build({ ...draft(), events: [...state.events, event] });
   // Если лента открыта, новая запись считается прочитанной сразу — она на экране
   if (state.screen === 'feed') seenFeed = next.snapshot.feed.length;
@@ -229,11 +238,14 @@ export function resetScenario(): void {
 
 /* ─────────────────────────── СЛОТЫ, ЧЕК-ЛИСТ, ЛИГА ─────────────────────────── */
 
-/** Взять или отпустить слот на день следующей недели. */
+/**
+ * Запланировать выход на день следующей недели или отменить его.
+ * Пока действует пауза после причины «Заболел», новый выход запланировать нельзя.
+ */
 export function toggleSlot(day: string): void {
-  const mySlots = state.mySlots.includes(day)
-    ? state.mySlots.filter((d) => d !== day)
-    : [...state.mySlots, day];
+  const mine = state.mySlots.includes(day);
+  if (!mine && state.snapshot.access.hold) return;
+  const mySlots = mine ? state.mySlots.filter((d) => d !== day) : [...state.mySlots, day];
   commit(build({ ...draft(), mySlots }));
 }
 
@@ -294,17 +306,21 @@ function excuse(events: CourierEvent[], index: number, reason: ExcuseId): Courie
 
 /**
  * Оспорить событие, назвав причину.
- * Причину, которую подтверждает система, движок применяет сразу — заявка
- * не нужна. Остальные уходят управляющему и до решения ничего не меняют.
+ * Причина «Заболел» принимается сразу. Причину, которую подтверждает система,
+ * она подтверждает только при совпадении со своими данными за день события.
+ * Всё остальное уходит куратору и до его решения ничего не меняет.
  */
 export function contest(index: number, reason: ExcuseId): void {
-  const target = disputable(state.events).find((d) => d.index === index);
+  const scenario = scenarioById(state.scenarioId);
+  const target = disputable(state.events, scenario.ctx).find((d) => d.index === index);
   if (!target || target.excused !== undefined) return;
-  // Причина должна относиться к делу: «клиент не открыл» неявку на слот не объясняет
-  const rule = excusesFor(target.scope).find((x) => x.id === reason);
+  // Причина должна подходить к событию: «клиент не открыл» пропущенный выход не объясняет
+  const rule = excusesFor(target.kind).find((x) => x.id === reason);
   if (!rule) return;
 
-  if (rule.auto) {
+  const confirmed = rule.check === 'none'
+    || (rule.check === 'system' && systemFinds(scenario, state.events, index, reason) !== null);
+  if (confirmed) {
     commit(build({
       ...draft(), events: excuse(state.events, index, reason),
       appeals: state.appeals.filter((a) => a.index !== index), picked: null,
