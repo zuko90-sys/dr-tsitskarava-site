@@ -266,8 +266,9 @@ const exitWhen = (e: ExitView): string =>
 
 /** Чем обернётся отмена сейчас: одна фраза из срока и правил. */
 function cancelLine(e: ExitView): string {
-  const late = `отмена считается как ${fmtHalf(RULES.reliability.lateCancelWeight)} пропуска`;
-  if (e.cancel === 'free' && e.deadline) return `Бесплатная отмена до ${e.deadline.time}, ${low(DAY_NAMES[e.deadline.day] ?? e.deadline.day)}.`;
+  const weight = RULES.reliability.lateCancelWeight;
+  const late = `отмена считается как ${weight === 0.5 ? 'половина' : fmtHalf(weight)} пропуска`;
+  if (e.cancel === 'free' && e.deadline) return `Бесплатно отменить можно ${onDay(e.deadline.day)} до ${e.deadline.time}.`;
   if (e.cancel === 'rest') return `После ${count(RULES.load.restAfterDays, 'рабочего дня', 'рабочих дней', 'рабочих дней')} подряд отмена бесплатная.`;
   if (e.cancel === 'late') return `Срок бесплатной отмены прошёл: сейчас ${late}. Передача коллеге бесплатная.`;
   return '';

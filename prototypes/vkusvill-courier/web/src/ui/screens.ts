@@ -77,12 +77,11 @@ function shift(s: Snapshot, rookie: boolean, state: AppState): string {
   const warn = isDip(s);
   const parts: string[] = [];
 
-  // Что происходит сегодня: выход впереди, смена этого дня закрыта или сегодня без смены
-  const todayShift = s.shifts.find((x) => x.at === state.day);
   const weather = `Сегодня ${low(state.profile.weather)}. Время в пути не учитывается, спешить не нужно.`;
   parts.push(C.live({
     tone: warn ? 'warn' : 'green',
-    text: state.pending ? `Выход впереди: ${state.pending.time}` : todayShift ? 'Смена закрыта' : 'Сегодня без смены',
+    // Что происходит сегодня: выход впереди, смена этого дня закрыта или сегодня без смены
+    text: state.pending ? `Выход впереди: ${state.pending.time}` : state.dayKind === 'worked' ? 'Смена закрыта' : 'Сегодня без смены',
     meta: low(DAY_NAMES[state.day] ?? state.day),
     note: rookie
       ? `${count(s.counters.deliveries, 'заказ', 'заказа', 'заказов')} за первые смены. Если что-то непонятно, спроси наставника. ${weather}`
@@ -280,6 +279,10 @@ function slots(s: Snapshot, state: AppState): string {
   if (a.hold) parts.push(C.unlock('paused', 'Планирование новых выходов приостановлено', a.hold.text));
   if (a.warning) parts.push(C.note(C.esc(a.warning), 'alert', 'warn'));
   if (a.state === 'paused') parts.push(C.recover(a));
+  // Пауза касается только новых выходов: то, что уже выбрано, никуда не девается
+  if ((a.state === 'paused' || a.hold) && state.mySlots.length > 0) {
+    parts.push(C.note('Уже выбранные выходы остаются за тобой.', 'shield'));
+  }
 
   parts.push(C.exitCard(state.nextExit));
   parts.push(C.weekExits(state.exits));

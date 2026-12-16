@@ -172,7 +172,10 @@ function eventButton(
   return {
     id, group: 'today', label, hint,
     minus: opts.minus, show: opts.show,
-    enabled: (s) => make(s) !== null,
+    enabled: (s) => {
+      const input = make(s);
+      return input !== null && can({ t: 'event', event: { ...input, at: s.day } as CourierEvent });
+    },
     run: (s) => {
       const input = make(s);
       return input !== null && pushEvent(input);
@@ -274,10 +277,12 @@ export interface SimGroup {
 function groupHead(id: GroupId, s: AppState): { label: string; note: string } {
   const dayName = (at: string): string => low(DAY_NAMES[at] ?? at);
   if (id === 'today') {
-    return {
-      label: `Сегодня, ${dayName(s.day)}`,
-      note: s.pending ? 'Утро: выход ещё впереди. Событие ляжет на сегодня.' : 'Вечер: итог дня известен. Событие ляжет на сегодня.',
+    const note: Record<AppState['dayKind'], string> = {
+      before: 'Утро: выход ещё впереди. Событие ляжет на сегодня.',
+      worked: 'Вечер: смена закрыта. Событие ляжет на сегодня.',
+      free: 'Сегодня без смены: оценки, жалобы и доставки отнести не к чему.',
     };
+    return { label: `Сегодня, ${dayName(s.day)}`, note: note[s.dayKind] };
   }
   if (id === 'day') {
     if (s.next === null) return { label: 'Следующий день', note: 'Неделя закончилась. Чтобы начать заново, сбрось сценарий.' };

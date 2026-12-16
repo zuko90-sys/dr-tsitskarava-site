@@ -153,6 +153,11 @@ describe('единое «сегодня» и конец недели', () => {
     expect(pushEvent({ type: 'incident' })).toBe(true);
     expect(st().events.slice(-3).map((e) => e.at)).toEqual(['Чт', 'Чт', 'Чт']);
     expect(today()).toBe('Чт');
+    // Оценка, жалоба и инцидент счёт рабочих дней подряд не трогают
+    expect(snap().load.daysInRow).toBe(5);
+    pushEvent({ type: 'helped' });
+    pushEvent({ type: 'kudos', from: 'Тимур А.', text: 'Спасибо за помощь с тарой' });
+    expect(snap().load.daysInRow).toBe(5);
   });
 
   it('событие нельзя записать на другой день, а выход и смену нельзя подать как событие дня', () => {
@@ -167,6 +172,32 @@ describe('единое «сегодня» и конец недели', () => {
     // Пометку «не по моей вине» событию даёт только решение по заявке
     expect(isExcused(lastEvent())).toBe(false);
     expect(st().events).toHaveLength(size + 2);
+  });
+
+  it('оценку, жалобу и доставку можно подать только в день со сменой: в день без смены их отнести не к чему', () => {
+    expect(st().dayKind).toBe('worked');
+    nextDay('missed');                            // пятница: выход пропущен, смены нет
+    expect(st().dayKind).toBe('free');
+    const size = st().events.length;
+    expect(pushEvent({ type: 'rating', stars: 5 })).toBe(false);
+    expect(pushEvent({ type: 'complaint', kind: 'damage' })).toBe(false);
+    expect(pushEvent({ type: 'delivery' })).toBe(false);
+    expect(pushEvent({ type: 'mentored' })).toBe(false);
+    expect(pushEvent({ type: 'incident' })).toBe(false);
+    expect(st().events).toHaveLength(size);
+    // Спасибо, помощь и урок от смены не зависят
+    expect(pushEvent({ type: 'client_thanks' })).toBe(true);
+    expect(pushEvent({ type: 'kudos', from: 'Марина К.', text: 'Спасибо за помощь с тарой' })).toBe(true);
+    expect(pushEvent({ type: 'helped' })).toBe(true);
+    expect(pushEvent({ type: 'training', topic: 'Упаковка хрупкого' })).toBe(true);
+    // Утром дня выхода оценка возможна: она войдёт в балл, когда смена закроется
+    remind('hours');
+    expect(st().dayKind).toBe('before');
+    expect(pushEvent({ type: 'rating', stars: 5 })).toBe(true);
+    expect(snap().feed[0].detail).toBe('Войдёт в балл после закрытия смены.');
+    nextDay('clean');
+    expect(st().dayKind).toBe('worked');
+    expect(pushEvent({ type: 'rating', stars: 5 })).toBe(true);
   });
 
   it('кнопка следующего дня переводит день вперёд и записывает его итог целиком', () => {
@@ -1302,6 +1333,7 @@ describe('восстановление из хранилища', () => {
       { t: 'event', event: { type: 'kudos', at: 'Чт', from: 'Имя', text: 'я'.repeat(201) } },
       { t: 'event', event: { type: 'training', at: 'Чт', topic: '' } },
       { t: 'day', outcome: 'zzz' }, { t: 'day', outcome: 'off' },                 // на пятницу выход запланирован
+      [{ t: 'day', outcome: 'missed' }, good],                                    // оценка в день без смены
       { t: 'remind', kind: 'week' },
       { t: 'taken' },                                                             // никто ничего не передавал
       { t: 'exit', at: 'Пн', op: 'confirm' }, { t: 'exit', at: 'Пт', op: 'zzz' }, { t: 'exit', at: 7, op: 'cancel' },
@@ -1321,7 +1353,8 @@ describe('восстановление из хранилища', () => {
     ];
     for (const action of bad) {
       setScenario('dip');
-      expect(loadString(saved({ actions: [good, action] })), JSON.stringify(action)).toBe(false);
+      const actions = Array.isArray(action) ? action.map((x) => (x === good ? { t: 'event', event: { ...good.event, at: 'Пт' } } : x)) : [good, action];
+      expect(loadString(saved({ actions })), JSON.stringify(action)).toBe(false);
       expectFresh();
     }
     // Те же данные без битого действия восстанавливаются
@@ -1539,6 +1572,7 @@ describe('симулятор: состав кнопок', () => {
     const groups = simGroups();
     expect(groups.map((g) => g.id)).toEqual(['today', 'day', 'exits']);
     expect(groups.map((g) => g.label)).toEqual(['Сегодня, четверг', 'Следующий день: пятница', 'Напоминания и передача']);
+    expect(groups[0].note).toBe('Вечер: смена закрыта. Событие ляжет на сегодня.');
     expect(groups[1].note).toBe('Запланирован выход 09:00–16:00.');
     expect(groups[2].note).toBe('Ближайший выход в пятницу, 09:00–16:00.');
     expect(groups[0].buttons.map((b) => b.label)).toEqual([
@@ -1603,6 +1637,15 @@ describe('симулятор: состав кнопок', () => {
     pressSim('remind-hours');
     const [todayGroup, dayGroup] = simGroups();
     expect(todayGroup).toMatchObject({ label: 'Сегодня, пятница', note: 'Утро: выход ещё впереди. Событие ляжет на сегодня.' });
+    pressSim('day-missed');
+    // День без смены: кнопки оценок, жалоб, доставки, смены с новичком и инцидента выключены
+    const free = simGroups()[0];
+    expect(free.note).toBe('Сегодня без смены: оценки, жалобы и доставки отнести не к чему.');
+    expect(free.buttons.filter((b) => !b.enabled).map((b) => b.id)).toEqual(
+      ['r5', 'r5c', 'r4', 'r3', 'r1', 'c-damage', 'c-other', 'c-late', 'delivery', 'mentored', 'incident'],
+    );
+    expect(pressSim('r5')).toBe(false);
+    expect(pressSim('client')).toBe(true);
     expect(dayGroup).toMatchObject({ label: 'Итог дня: пятница', note: 'Запланирован выход 09:00–16:00.' });
   });
 

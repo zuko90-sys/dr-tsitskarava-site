@@ -97,6 +97,8 @@ const TODAY_TYPES = [
   'rating', 'complaint', 'delivery', 'helped', 'mentored', 'kudos', 'client_thanks', 'training', 'incident',
 ] as const;
 type TodayType = (typeof TODAY_TYPES)[number];
+/** События заказа и смены. Их можно подать только в день, когда курьер работает: в день без смены их не к чему отнести. */
+const WORK_TYPES: readonly string[] = ['rating', 'complaint', 'delivery', 'mentored', 'incident'];
 type DistOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** Событие симулятора без дня: день ставит хранилище, и это всегда сегодня. */
 export type TodayInput = DistOmit<Extract<CourierEvent, { type: TodayType }>, 'at' | 'excused'>;
@@ -164,6 +166,17 @@ function nearestActive(w: World, s: Scenario): PlannedExit | null {
     if (best === null || dayIndex(p.at) < dayIndex(best.at)) best = p;
   }
   return best;
+}
+
+/**
+ * Что за день сегодня. before: утро, выход ещё впереди; worked: смена этого дня закрыта;
+ * free: день без смены (выходной, пропуск, отменённый или переданный выход).
+ */
+export type DayKind = 'before' | 'worked' | 'free';
+
+function dayKindOf(w: World, s: Scenario): DayKind {
+  if (pendingOf(w, s)) return 'before';
+  return w.events.some((e) => e.type === 'shift_closed' && e.at === w.day) ? 'worked' : 'free';
 }
 
 /**
@@ -338,7 +351,10 @@ function apply(w: World, a: DemoAction, s: Scenario): World | null {
   switch (a.t) {
     case 'event': {
       const event = todayEvent(a.event, w.day);
-      return event ? { ...w, events: [...w.events, event] } : null;
+      if (!event) return null;
+      // Оценку, жалобу и доставку в день без смены отнести не к чему
+      if (WORK_TYPES.includes(event.type) && dayKindOf(w, s) === 'free') return null;
+      return { ...w, events: [...w.events, event] };
     }
 
     case 'day': {
@@ -517,6 +533,8 @@ export interface AppState {
 
   /** Сегодня. Единственный источник дня для всех экранов, см. today(). */
   day: string;
+  /** Что за день сегодня: утро перед выходом, вечер после смены или день без смены. */
+  dayKind: DayKind;
   /** Выход сегодня ещё впереди: на экране утро. null: на экране вечер, итог дня известен. */
   pending: ExitView | null;
   /** День, итог которого запишет кнопка «следующий день», и выход этого дня. null: неделя закончилась. */
@@ -653,6 +671,7 @@ function build(): AppState {
     panel: nav.panel, tourStep: nav.tourStep, sheet: nav.sheet, picked: nav.picked, ask: nav.ask,
 
     day: world.day,
+    dayKind: dayKindOf(world, s),
     pending: pending ? byDay(pending.at) : null,
     next: nextDay === null ? null : { day: nextDay, exit: byDay(nextDay) },
     events: world.events,
@@ -934,7 +953,7 @@ export function resetScenario(): void {
   startScenario(nav.scenarioId);
 }
 
-/** Событие симулятора. Ложится на сегодняшний день. */
+/** Событие симулятора. Ложится на сегодняшний день. Оценку, жалобу и доставку в день без смены подать нельзя. */
 export function pushEvent(input: TodayInput): boolean {
   return dispatch({ t: 'event', event: { ...input, at: world.day } as CourierEvent });
 }
