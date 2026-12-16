@@ -397,6 +397,9 @@ describe('оценки клиентов', () => {
     expect(counted.praise).toEqual([{ id: 'polite', label: 'Вежливость', count: 1 }]);
     const lifted = run([{ type: 'rating', at: 'Пн', stars: 2, compliment: 'polite', excused: 'store_delay' }]);
     expect(lifted.praise).toEqual([]);
+    // И в ленте у такой оценки одна строка, без строки комплимента
+    expect(lifted.feed.map((f) => [f.kind, f.text])).toEqual([['excused', 'Оценка 2']]);
+    expect(counted.feed.map((f) => [f.kind, f.text])).toEqual([['kudos', 'Комплимент: вежливость'], ['points', 'Оценка 5']]);
   });
 });
 
@@ -570,6 +573,33 @@ describe('знаки', () => {
     const win = s.feed.find((f) => f.kind === 'badge')!;
     expect(win.text).toBe('Знак «Провёл новичков»');
     expect(win.detail).toBe('Получен. Знак остаётся у тебя.');
+  });
+
+  it('накопительный знак с набранным счётом из контекста считается полученным', () => {
+    const thanks = (done: number) => badge(run([], { badgesBefore: { thanks: { done } } }), 'thanks');
+    expect(thanks(10)).toMatchObject({ earned: true, done: 10 });
+    expect(thanks(14)).toMatchObject({ earned: true, done: 10 });
+    expect(thanks(9).earned).toBe(false);
+    // У знака с окном счёт из контекста — это окно: 100 удачных из последних 110 дают знак
+    expect(care([], { done: 100, misses: 10 }).earned).toBe(true);
+    expect(care([], { done: 99, misses: 11 }).earned).toBe(false);
+  });
+
+  it('счёт знака на экране не больше нужного числа', () => {
+    const s = scenario('steady');
+    expect(badge(s, 'care')).toMatchObject({ done: 100, need: 100 });     // в окне 110 удачных доставок
+    expect(badge(s, 'local')).toMatchObject({ done: 200, need: 200 });    // доставок в районе уже 201
+    expect(badge(s, 'tare')).toMatchObject({ done: 15, need: 15 });       // в окне 17 смен с тарой
+    for (const sample of RANDOM) {
+      const x = evaluate(sample.events, RULES, sample.ctx);
+      for (const b of [...x.badges, ...x.earlyBadges]) expect(b.done, `${sample.name}: ${b.id}`).toBeLessThanOrEqual(b.need);
+    }
+  });
+
+  it('получение знака со ступенями — одна веха: первая ступень отдельно не объявляется', () => {
+    const s = run(many(100, () => delivery()));
+    expect(badge(s, 'care').tier).toMatchObject({ reached: 1, next: 500 });
+    expect(s.feed.filter((f) => f.kind === 'badge').map((f) => f.text)).toEqual(['Знак «Бережная доставка»']);
   });
 
   it('у «Бережной доставки» есть ступени 100, 500 и 2000, взятая ступень остаётся', () => {
@@ -914,6 +944,18 @@ describe('пауза планирования после причины «Заб
     expect(run([sick, attended('Пт')]).access.hold).toBeNull();
     // Пауза в конце недели переходит на следующую
     expect(run([missed('Сб', 'health')]).access.hold).toMatchObject({ from: 'Сб', resumes: 'Вт' });
+  });
+
+  it('веха о паузе ставится один раз, а при второй болезни пауза считается от неё', () => {
+    const paused = (x: Snapshot): string[] =>
+      x.feed.filter((f) => f.text === 'Планирование новых выходов приостановлено').map((f) => f.at);
+    expect(paused(run([sick, attended('Ср'), five('Ср'), attended('Чт')]))).toEqual(['Вт']);
+
+    const twice = run([missed('Пн', 'health'), attended('Вт'), missed('Чт', 'health')]);
+    expect(twice.access.hold).toMatchObject({ from: 'Чт', daysLeft: 3, resumes: 'Вс' });
+    expect(paused(twice)).toEqual(['Чт', 'Пн']);
+    // Порядок записей в журнале не важен: пауза считается от последнего дня болезни
+    expect(run([missed('Чт', 'health'), missed('Пн', 'health')]).access.hold).toMatchObject({ from: 'Чт' });
   });
 
   it('болезнь объясняет только пропущенный выход', () => {
@@ -1653,6 +1695,12 @@ describe('неделя словами', () => {
     expect(s.summary).toContain('За неделю: 2 поздние отмены, 1 другая жалоба.');
     expect(s.summary).toContain('Новый знак: «Провёл новичков».');
     expect(s.summary).not.toMatch(/[Зз]акрыто за неделю|упаковк/);
+  });
+
+  it('новый уровень назван в сводке', () => {
+    expect(run([shift('Пн')], { shiftsBefore: 89 }).summary).toContain('Новый уровень: «Знаток района».');
+    expect(run([shift('Пн')], { shiftsBefore: 29 }).summary).toContain('Новый уровень: «Свой человек». До уровня «Знаток района» осталось 60 смен.');
+    expect(run([shift('Пн')], { shiftsBefore: 88 }).summary).not.toContain('Новый уровень');
   });
 
   it('запасной пропуск и предупреждение новичку попадают в сводку', () => {
