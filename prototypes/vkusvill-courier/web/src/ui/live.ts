@@ -1,3 +1,5 @@
+import { nb } from './typo';
+
 /**
  * Живые области: сообщение поверх экрана приложения и строка для скринридера.
  *
@@ -79,7 +81,7 @@ export function toast(text: string): void {
   const t = toastEl;
   if (!t) return;
   window.clearTimeout(timer);
-  t.textContent = text;
+  t.textContent = nb(text);
   t.classList.add('is-on');
   placeToast();
   timer = window.setTimeout(() => {

@@ -17,6 +17,7 @@ import {
   screenName, sheetKey, tabOf, type Ui,
 } from './screens';
 import { bindSimulator } from './simulator';
+import { typeset } from './typo';
 
 /**
  * Приложение: телефон курьера и общая перерисовка страницы. Всё, что вокруг
@@ -201,6 +202,7 @@ function paint(state: AppState): void {
     install: installPrompt !== null,
     ios: isIos(),
   });
+  typeset(mount);
 
   mount.querySelectorAll<HTMLElement>('[data-keep]').forEach((el) => {
     const top = kept.get(el.dataset.keep ?? '');

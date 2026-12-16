@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   // Относительные пути, чтобы сборка открывалась из любой папки и с любого хоста

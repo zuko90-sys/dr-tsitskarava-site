@@ -18,6 +18,10 @@ export function esc(s: string): string {
 }
 
 const dayName = (at: string): string => DAY_NAMES[at] ?? at;
+
+/** Строка из двух и более предложений кончается точкой. Одиночная подпись остаётся без точки. */
+export const full = (text: string): string =>
+  (/[.!?…] [А-ЯЁ«]/.test(text) && !/[.!?…:]$/.test(text) ? `${text}.` : text);
 const plus = (n: number): string => (n > 0 ? `+${n}` : '0');
 
 /* ─────────────────────────── СЛОВА ИЗ ПРАВИЛ ─────────────────────────── */
@@ -77,9 +81,9 @@ export function card(o: {
 }
 
 /** Полоса прогресса с подписью для скринридера. */
-function bar(pct: number, label: string, tone?: Tone): string {
+function bar(pct: number, label: string): string {
   const value = Math.max(0, Math.min(100, Math.round(pct)));
-  return `<div class="bar${tone === 'warn' ? ' bar--warn' : ''}" role="progressbar" aria-label="${esc(label)}" `
+  return `<div class="bar" role="progressbar" aria-label="${esc(label)}" `
     + `aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}" style="--pct:${value}%">`
     + '<span class="bar__fill"></span></div>';
 }
@@ -95,9 +99,8 @@ function statList(items: { k: string; v: string; mood?: 'good' | 'warn' }[]): st
     + '</ul>';
 }
 
-export function note(text: string, iconName = 'info', tone?: 'warn'): string {
-  return `<p class="note-chip${tone === 'warn' ? ' note-chip--warn' : ''}">`
-    + `${icon(iconName, 2)}<span>${esc(text)}</span></p>`;
+export function note(text: string, iconName = 'info'): string {
+  return `<p class="note-chip">${icon(iconName, 2)}<span>${esc(text)}</span></p>`;
 }
 
 /** Строка-кнопка: открывает шторку или экран. */
@@ -317,7 +320,7 @@ export function appealEntry(open: number, pending: number): string {
   return rowLink({
     attrs: 'data-sheet-open="appeal"', icon: 'shield', id: 'appeal-entry', tone: open > 0 ? 'warn' : undefined,
     title: 'Не по моей вине',
-    sub: parts.length > 0 ? parts.join('. ') : 'Жалоба, оценка или пропуск записаны не по твоей вине? Укажи причину.',
+    sub: parts.length > 0 ? full(parts.join('. ')) : 'Жалоба, оценка или пропуск записаны не по твоей вине? Укажи причину.',
   });
 }
 
@@ -479,7 +482,7 @@ export function praise(items: Praise[], quotes: { from: string; text: string }[]
     : '<div class="chips">'
       + items.map((p) => `<span class="chip">${icon('heart', 2)}${esc(p.label)}<b class="num">× ${p.count}</b></span>`).join('')
       + '</div>'
-      + quotes.map((q) => `<p class="quote"><b>${esc(q.from)}:</b> «${esc(q.text)}»</p>`).join('')
+      + quotes.map((q) => `<p class="quote"><b>${esc(q.from)}:</b> ${esc(full(`«${q.text}»`))}</p>`).join('')
       + '<p class="card__note">Баллов за тёплые слова нет. Они идут в знаки и остаются здесь.</p>';
   return `<section class="card" data-card="praise"><h3 class="card__label">Тёплые слова за неделю</h3>${body}</section>`;
 }
@@ -629,7 +632,7 @@ export function feed(o: {
       + '<span class="feed__body">'
       + `<span class="feed__t">${voided ? `<s>${title}</s>` : title}${o.isNew(e) ? '<span class="sr"> (новое)</span>' : ''}</span>`
       + ref
-      + (e.detail ? `<span class="feed__sub">${esc(e.detail)}</span>` : '')
+      + (e.detail ? `<span class="feed__sub">${esc(full(e.detail))}</span>` : '')
       + (filed?.note ? `<span class="feed__sub">Твоё пояснение: «${esc(filed.note)}»</span>` : '')
       + action
       + '</span>' + value + '</li>';

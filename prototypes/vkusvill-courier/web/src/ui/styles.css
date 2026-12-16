@@ -56,6 +56,7 @@
     --fill:#3FDA7C; --fill-warn:#E9A94A;
   }
 }
+/* Тему может задать и страница-хозяин атрибутом data-theme: так делает копия для артефакта */
 :root[data-theme="dark"]{
   --green:#3FDA7C; --green-deep:#8FEDB5; --green-soft:#123222; --green-line:#215C3B;
   --amber:#F2C078; --amber-solid:#E9A94A; --amber-soft:#2E220E; --amber-line:#4B3A18;
@@ -86,7 +87,7 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 
 .page{
   display:flex;flex-direction:column;gap:10px;
-  max-width:1128px;min-height:100dvh;margin:0 auto;padding:12px 20px 14px;
+  max-width:1200px;min-height:100dvh;margin:0 auto;padding:12px 20px 14px;
 }
 
 /* Шапка: пометка концепта, роли, заголовок и строка о задаче */
@@ -276,7 +277,7 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .btn--ok{background:var(--green-deep);border-color:var(--green-deep);color:var(--surface)}
 .btn--ok:hover{border-color:var(--ink)}
 .btn--warn{border-color:var(--amber-line);color:var(--amber)}
-.card > .btn,.unlock__body > .btn{margin-top:12px}
+.card > .btn{margin-top:12px}
 .unlock--warn .more{color:var(--amber);margin:0 0 -8px}
 .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .actions .btn{flex:1 1 auto}
@@ -364,10 +365,8 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .bar__fill{display:block;height:100%;border-radius:99px;background:var(--fill);width:0;transition:width .9s cubic-bezier(.22,1,.36,1) .15s}
 .bar.is-drawn .bar__fill{width:var(--pct,50%)}
 .bar.is-still .bar__fill{transition:none}
-.bar--warn .bar__fill{background:var(--fill-warn)}
 .card--green .bar{background:var(--green-line)}
 .card--green .bar__fill{background:var(--green-deep)}
-.card--warn .bar{background:var(--amber-line)}
 .bar-legend{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--ink-2);margin-top:8px}
 .bar-legend span:last-child{text-align:right}
 
@@ -466,24 +465,27 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .check__i.done .check__box{background:var(--green-deep);border-color:var(--green-deep);color:var(--surface)}
 .check__i.done .check__box svg{width:12px;height:12px}
 
-/* Уровни */
+/* Уровни: название и порог в одной строке, под ними на всю ширину — что даёт уровень */
 .levels{display:flex;flex-direction:column;margin-top:8px}
-.level{display:flex;align-items:flex-start;gap:11px;padding:9px 0;font-size:14px;color:var(--ink-2)}
-.level__pip{width:22px;height:22px;border-radius:50%;flex:none;margin-top:1px;border:2px solid var(--line);background:var(--surface);display:grid;place-items:center}
+.level{display:grid;grid-template-columns:22px minmax(0,1fr) auto;column-gap:11px;row-gap:2px;align-items:start;padding:9px 0;font-size:14px;color:var(--ink-2)}
+.level__pip{grid-row:1 / 3;width:22px;height:22px;border-radius:50%;margin-top:1px;border:2px solid var(--line);background:var(--surface);display:grid;place-items:center}
 .level.done .level__pip{background:var(--green-deep);border-color:var(--green-deep);color:var(--surface)}
 .level.done .level__pip svg{width:11px;height:11px}
 .level.now .level__pip{border-color:var(--green-deep);box-shadow:0 0 0 4px var(--green-soft)}
 .level.now .level__pip i{width:8px;height:8px;border-radius:50%;background:var(--green-deep);display:block}
-.level__body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.level__n{font-weight:600;color:var(--ink)}
-.level__n em{font-style:normal;font-size:11.5px;font-weight:700;color:var(--green-deep);background:var(--green-soft);padding:1px 7px;border-radius:99px;margin-left:4px}
-.level__p{font-size:14px;line-height:1.4}
-.level__meta{flex:none;font-size:12.5px;color:var(--ink-3);white-space:nowrap;padding-top:1px}
+.level__body{display:contents}
+.level__n{grid-column:2;display:flex;flex-wrap:wrap;align-items:center;gap:2px 7px;font-weight:600;color:var(--ink)}
+.level__n em{font-style:normal;font-size:11.5px;font-weight:700;color:var(--green-deep);background:var(--green-soft);padding:1px 7px;border-radius:99px}
+.level__p{grid-column:2 / 4;font-size:14px;line-height:1.4}
+.level__meta{grid-column:3;grid-row:1;font-size:12.5px;color:var(--ink-3);white-space:nowrap;padding-top:1px}
 
 /* Таблица шкал раздела */
 .scales{width:100%;border-collapse:collapse;margin-top:8px;font-size:14px;line-height:1.3;table-layout:fixed}
-.scales th,.scales td{text-align:left;vertical-align:top;padding:8px 6px 8px 0;border-top:1px solid var(--line-soft);font-weight:400;color:var(--ink-2);overflow-wrap:break-word}
+.scales th,.scales td{text-align:left;vertical-align:top;padding:8px 5px 8px 0;border-top:1px solid var(--line-soft);font-weight:400;color:var(--ink-2);overflow-wrap:break-word}
 .scales thead th{border-top:0;font-size:11.5px;font-weight:600;color:var(--ink-3);padding-top:0}
+/* Третьему столбцу нужно место под слово «планирование» */
+.scales th:nth-child(1){width:32%}
+.scales th:nth-child(2){width:27%}
 .scales tbody th{font-weight:600;color:var(--ink)}
 
 /* Знаки: ряды по три; неполный последний ряд по центру */
@@ -518,8 +520,6 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
   background:var(--surface-2);border:1px solid var(--line-soft);border-radius:var(--r-md);padding:11px 13px;
 }
 .note-chip svg{width:15px;height:15px;flex:none;color:var(--green-deep);margin-top:3px}
-.note-chip--warn{background:var(--amber-soft);border-color:var(--amber-line)}
-.note-chip--warn svg{color:var(--amber)}
 
 /* Тёплые слова */
 .chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
@@ -593,8 +593,8 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 
 /* Выходы следующей недели */
 .slots{display:flex;flex-direction:column;gap:4px;margin-top:8px}
-.slot{display:flex;align-items:center;gap:8px;min-height:48px;padding:2px 2px 2px 10px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
-.slot__day{width:24px;flex:none;font-size:14px;font-weight:600}
+.slot{display:flex;align-items:center;gap:7px;min-height:50px;padding:2px 2px 2px 9px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
+.slot__day{width:22px;flex:none;font-size:14px;font-weight:600}
 .slot__time{flex:1;min-width:0;display:flex;flex-direction:column;font-size:14px;line-height:1.25}
 .slot__time .num{white-space:nowrap}
 .slot__tag{font-size:11.5px;color:var(--ink-3);white-space:nowrap}
@@ -612,9 +612,8 @@ button.slot__pill:active{transform:translateY(1px)}
 .slot__pill--mine svg{width:12px;height:12px}
 button.slot__pill--mine:hover{background:var(--green-deep);opacity:.9}
 .slot.taken .slot__day,.slot.taken .slot__time{color:var(--ink-3)}
-/* Подпись вместо кнопки: нажимать нечего, строка ниже */
-span.slot__pill{min-height:34px}
-.slot:has(span.slot__pill){min-height:42px}
+/* Подпись вместо кнопки: нажимать нечего, поэтому она ниже кнопки; строки при этом одной высоты */
+span.slot__pill{min-height:34px;margin-right:5px}
 
 /* Нижняя панель: как в действующем приложении */
 .tabbar{flex:none;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;padding:7px 8px 13px;background:var(--surface);border-top:1px solid var(--line)}
@@ -650,8 +649,8 @@ span.slot__pill{min-height:34px}
 .feed__sub.num{font-size:12.5px}
 .feed__d{font-weight:600;white-space:nowrap;color:var(--green-deep);padding-top:1px}
 .feed__d--zero{color:var(--ink-3);font-weight:400}
-.feed__state{display:inline-flex;gap:6px;align-items:flex-start;font-size:12.5px;font-weight:600;color:var(--amber);line-height:1.4;margin-top:3px}
-.feed__state svg{width:14px;height:14px;flex:none;margin-top:2px}
+.feed__state{display:inline-flex;gap:6px;align-items:flex-start;font-size:14px;font-weight:600;color:var(--amber);line-height:1.4;margin-top:3px}
+.feed__state svg{width:14px;height:14px;flex:none;margin-top:3px}
 .feed__btn{
   min-height:44px;margin-top:2px;padding:0 14px;border-radius:12px;
   font-size:14px;font-weight:600;color:var(--amber);
@@ -742,7 +741,8 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
 .rules__sub{font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);margin:10px 0 2px}
 .rules__row{display:flex;justify-content:space-between;align-items:baseline;gap:14px;font-size:14px;color:var(--ink-2);padding:7px 0;border-bottom:1px solid var(--line-soft)}
 .rules__row span{min-width:0}
-.rules__row b{flex:none;font-weight:600;color:var(--ink);text-align:right;white-space:nowrap}
+/* Длинное значение переносится само и не сжимает подпись до столбика в одно слово */
+.rules__row b{flex:0 1 auto;max-width:58%;font-weight:600;color:var(--ink);text-align:right}
 .rules__change{display:flex;flex-direction:column;gap:2px;font-size:14px;line-height:1.45;color:var(--ink-2);padding:8px 0;border-bottom:1px solid var(--line-soft)}
 .rules__date{font-size:12.5px;color:var(--green-deep);font-weight:600}
 .rules__pair{display:flex;justify-content:space-between;align-items:baseline;gap:14px}
@@ -798,11 +798,11 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
 .panel__lead{font-size:14px;color:var(--ink-2);line-height:1.45}
 
 /* ── Что посмотреть ── */
-.tour{display:flex;flex-direction:column;gap:10px}
+.tour{display:flex;flex-direction:column;gap:9px}
 .tour__top{display:flex;align-items:center;gap:14px}
 .tour__top .panel__lead{flex:1;min-width:0}
 .tour__start{flex:none}
-.tour__list{display:flex;flex-direction:column;gap:6px}
+.tour__list{display:flex;flex-direction:column;gap:5px}
 .tour__after{font-size:14px;color:var(--ink-2);line-height:1.45}
 
 .step{border:1px solid var(--line);border-radius:16px;background:var(--surface);padding:3px}
@@ -826,7 +826,7 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
 .step__see,.step__try,.step__why,.step__absent{font-size:14px;line-height:1.45;color:var(--ink-2);padding:0 9px}
 .step__see{margin-top:2px;color:var(--ink)}
 .step__try{margin-top:8px}
-.step__why{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:2px 0 7px}
+.step__why{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:1px 0 6px}
 .step__why .src{flex:none}
 .step.is-on .step__why{margin-top:10px}
 .step__why b,.step__try b,.step__absent b{color:var(--ink);font-weight:600}
@@ -1182,8 +1182,9 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
   .badge{flex-basis:calc((100% - 8px) / 2)}
   .slot{flex-wrap:wrap;padding:8px}
   .slot__tag{white-space:normal}
-  .level{flex-wrap:wrap}
-  .level__meta{white-space:normal;padding-left:33px}
+  .level{grid-template-columns:22px minmax(0,1fr)}
+  .level__meta{grid-column:2;grid-row:auto;white-space:normal}
+  .level__p{grid-column:2}
   .scales,.scales tbody,.scales tr,.scales th,.scales td{display:block}
   .scales thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   .scales tr{padding:6px 0;border-top:1px solid var(--line-soft)}
@@ -1191,7 +1192,7 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
   .unlock{flex-direction:column}
   .card__head{flex-wrap:wrap}
   .rules__row,.rules__pair{flex-direction:column;gap:2px}
-  .rules__row b{white-space:normal;text-align:left}
+  .rules__row b{max-width:none;text-align:left}
   .sheet__body{padding-left:12px;padding-right:12px}
   .dispute__body{min-width:100%}
   .dispute__state{white-space:normal}

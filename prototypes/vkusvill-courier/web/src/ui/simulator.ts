@@ -62,6 +62,8 @@ const EXIT_WORD: Record<ExitStatus, string> = {
 
 const pct = (n: number | null): string => (n === null ? '—' : `${n}%`);
 const noDot = (text: string): string => text.replace(/\.$/, '');
+/** Строка «что изменилось» стоит после названия кнопки вторым предложением и кончается точкой. */
+const withDot = (text: string): string => (/[.!?…]$/.test(text) ? text : `${text}.`);
 
 /** Как читать сравнение: для события дня важно объяснить, почему балл остался прежним. */
 export interface Reading {
@@ -382,7 +384,7 @@ export function undoSim(): boolean {
 }
 
 /** Вернуть сценарий к началу. */
-export function resetSim(): void {
+function resetSim(): void {
   note = null;
   resetScenario();
 }
@@ -409,7 +411,7 @@ export function eventsTab(s: AppState = getState()): string {
       ? `<button class="evs__show" type="button" data-show-screen="${esc(last.place.screen)}" data-show-card="${esc(last.place.card)}">Показать в телефоне</button>`
       : '')
     + (last
-      ? `<p class="evs__text"><b>${esc(last.label)}.</b> ${esc(last.text)}</p>`
+      ? `<p class="evs__text"><b>${esc(last.label)}.</b> ${esc(withDot(last.text))}</p>`
       : '<p class="evs__text evs__text--empty">Нажмите событие. Оно попадёт в неделю курьера, и цифры в телефоне пересчитаются.</p>')
     + '</div>'
     + `<ul class="evs__stats">${stats.map(([k, v]) => `<li><span>${esc(k)}</span><b class="num">${esc(v)}</b></li>`).join('')}</ul>`
@@ -439,6 +441,6 @@ export function bindSimulator(root: HTMLElement): void {
     const done = sim === 'undo' ? undoSim() : btn.dataset.ev ? pressSim(btn.dataset.ev) : false;
     // Строка «что изменилось» пересобирается вместе с панелью, поэтому скринридеру её читает постоянная область
     const said = done ? simNote() : null;
-    if (said) announce(`${said.label}. ${said.text}`);
+    if (said) announce(`${said.label}. ${withDot(said.text)}`);
   });
 }
