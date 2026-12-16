@@ -9,7 +9,7 @@ import {
   NOTE_MAX, excuseRule, excusesFor,
   type Appeal, type Disputable,
 } from '../state/appeals';
-import type { Ask, Category, ExitStatus, ExitView, IncidentView, ReminderKind, SlotView } from '../state/store';
+import type { Ask, Category, ExitStatus, ExitView, IncidentView, ReminderKind, ScreenId, SlotView } from '../state/store';
 import { icon } from './icons';
 
 /* Экранирование: имена, пояснения и тексты правил попадают на экран как текст, а не как разметка. */
@@ -134,7 +134,7 @@ export function profileHead(o: { name: string; initial: string; sub: string; cat
 
 /** Новая карточка в профиле: вход в раздел «Мой прогресс» с короткой сводкой. */
 export function progressEntry(o: {
-  screen: string; level: string; score: number; max: number; closed: number; reliability: number | null; unread: number;
+  screen: ScreenId; level: string; score: number; max: number; closed: number; reliability: number | null; unread: number;
 }): string {
   const news = o.unread > 0
     ? count(o.unread, 'новое событие', 'новых события', 'новых событий')
@@ -766,7 +766,7 @@ export function exitCard(o: {
 }
 
 /** Напоминание о выходе на остальных экранах: узкая полоса над экраном. */
-export function reminderBar(kind: ReminderKind, e: ExitView, hours: number, screen: string): string {
+export function reminderBar(kind: ReminderKind, e: ExitView, hours: number, screen: ScreenId): string {
   const text = kind === 'hours'
     ? `До выхода ${count(hours, 'час', 'часа', 'часов')}: сегодня, ${e.time}. Всё в силе?`
     : `Завтра выход: ${onDay(e.at)}, ${e.time}. Всё в силе?`;
