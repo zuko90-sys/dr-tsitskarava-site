@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { SCENARIOS } from '../state/scenarios';
-import { SCREENS, TOUR_STEPS, decideQueue, getState, loadString, setCategory, setRole } from '../state/store';
+import {
+  SCREENS, TOUR_STEPS, decideQueue, getState, loadString, setCategory, setRole, setScenario, setScreen, undo,
+} from '../state/store';
 import { CURATOR_UNDO } from './curator';
 import { freshUi, renderScreen, renderSheet } from './screens';
+import { pressSim, simGroups, simNote } from './simulator';
 import { TOUR, openAppealDemo, openSpot } from './tour';
 
 /** Разметка телефона: экран и открытая шторка. */
@@ -90,5 +93,24 @@ describe('роль «Куратор»', () => {
     expect(first).toBeDefined();
     expect(decideQueue(first!.id, true)).toBe(true);
     expect(getState().undoLabel).toBe(CURATOR_UNDO);
+  });
+});
+
+describe('вкладка «События»', () => {
+  it('«Показать в телефоне» у каждой кнопки ведёт на экран, где есть названная карточка', () => {
+    for (const scenario of SCENARIOS) {
+      loadString(null);
+      setScenario(scenario.id);
+      const buttons = simGroups().flatMap((g) => g.buttons).filter((b) => b.enabled);
+      expect(buttons.length).toBeGreaterThan(10);
+      for (const button of buttons) {
+        expect(pressSim(button.id), button.id).toBe(true);
+        const place = simNote()?.place;
+        expect(place, button.id).toBeTruthy();
+        setScreen(place!.screen);
+        expect(phone(), `${scenario.id}: ${button.label}`).toContain(`data-card="${place!.card}"`);
+        expect(undo()).toBe(true);
+      }
+    }
   });
 });
