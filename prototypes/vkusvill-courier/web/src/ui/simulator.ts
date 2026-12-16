@@ -258,7 +258,7 @@ function defs(): Def[] {
     dayButton('noted', 'Замечание магазина', 'выход отработан', SCORE),
     dayButton('tare', 'Тара сдана не вся', 'выход отработан', SCORE),
     dayButton('long', `Смена ${count(RULES.load.stopAfterHours, 'час', 'часа', 'часов')}`, 'длинный день', { screen: 'week', card: 'load' }),
-    dayButton('missed', 'Выход пропущен', 'в надёжность', { screen: 'slots', card: 'reliability' }, true),
+    dayButton('missed', 'Выход пропущен', 'снижает надёжность', { screen: 'slots', card: 'reliability' }, true),
     dayButton('off', 'День без выхода', 'выхода нет', NEXT_EXIT),
 
     remindButton('day'),

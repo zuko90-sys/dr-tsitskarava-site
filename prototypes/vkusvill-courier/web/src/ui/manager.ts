@@ -1,5 +1,5 @@
 import { RULES } from '../engine/rules';
-import { count } from '../engine/text';
+import { count, low } from '../engine/text';
 import { CATEGORIES, type Category } from '../state/store';
 import { CATEGORY_NAME, esc } from './components';
 
@@ -12,6 +12,9 @@ import { CATEGORY_NAME, esc } from './components';
 
 const fromReport = '<span class="src">из отчёта</span>';
 const sample = '<span class="tag">пример</span>';
+
+/** Текст о прототипе: если в нём есть число из правил, рядом встаёт пометка «пример». */
+const proto = (text: string): string => esc(text) + (/\d/.test(text) ? ` ${sample}` : '');
 
 const R = RULES.reliability;
 const FIRST = RULES.levels[1]?.from ?? 0;
@@ -187,7 +190,7 @@ function matrix(): string {
       + CATEGORIES.map((c) => {
         const text = row.cells[c];
         const off = text.startsWith('Нет') || text === 'Скрыта';
-        return `<td data-th="${CATEGORY_NAME[c]}"${off ? ' class="is-off"' : ''}>${esc(text)}</td>`;
+        return `<td data-th="${CATEGORY_NAME[c]}"${off ? ' class="is-off"' : ''}>${proto(text)}</td>`;
       }).join('')
       + '</tr>').join('')
     + '</tbody></table></div>'
@@ -237,9 +240,9 @@ function mapping(): string {
     + '<h3 class="doc__h">Отчёт → прототип</h3>'
     + '<p class="doc__p">Что из предложений отчёта уже работает в прототипе, что показано частично и что остаётся на встраивание и пилот.</p>'
     + '<div class="map">'
-    + column('Сделано', 'done', DONE.map((d) => esc(d.text) + (d.step !== undefined ? ` ${toStep(d.step)}` : '')))
-    + column('Частично', 'partly', PARTLY.map(esc))
-    + column('Дальше', 'next', NEXT.map(esc))
+    + column('Сделано', 'done', DONE.map((d) => proto(d.text) + (d.step !== undefined ? ` ${toStep(d.step)}` : '')))
+    + column('Частично', 'partly', PARTLY.map(proto))
+    + column('Дальше', 'next', NEXT.map(proto))
     + '</div></section>';
 }
 
@@ -272,7 +275,7 @@ function questions(): string {
   return '<section class="doc__sec">'
     + `<h3 class="doc__h">Пять главных вопросов к компании ${fromReport}</h3>`
     + `<ol class="asks">${QUESTIONS.map((x) => `<li class="ask"><p class="ask__q">${esc(x.q)}</p>`
-      + `<p class="ask__who">Кто может ответить: ${esc(x.who)}</p></li>`).join('')}</ol>`
+      + `<p class="ask__who">Кто может ответить: ${esc(low(x.who))}.</p></li>`).join('')}</ol>`
     + '</section>';
 }
 
