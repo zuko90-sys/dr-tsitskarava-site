@@ -569,9 +569,10 @@ function loadOf(
   const last = worked.size > 0 ? Math.max(...worked) : -1;
   const now = Math.max(dayIndex(today), last);
   let daysInRow = streakUpTo(last, worked, wholeOrZero(ctx.workedInRowBefore));
-  // Сегодня ещё можно выйти: серия держится, пока не прошёл день без работы
+  // Сегодня ещё можно выйти: серия держится, пока не прошёл день без работы.
+  // Если сегодняшний день уже закончился без работы, серия оборвана.
   const gap = now - last;
-  if (gap > 1 || (gap === 1 && off.has(now))) daysInRow = 0;
+  if (gap > 1 || (gap === 1 && (off.has(now) || ctx.dayOver === true))) daysInRow = 0;
 
   const hours = tally.shifts.reduce((sum, s) => sum + s.hours, 0);
   // Завтрашний выход уже отменён или передан: день отдыха впереди, напоминать не о чем
@@ -857,7 +858,7 @@ function buildFeed(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateCont
   const out: FeedEntry[] = [];
   const closedDays = new Set(final.tally.shifts.map((s) => s.at));
   // «Сегодня» у каждого начала журнала своё: последний день, до которого журнал дошёл
-  const stepCtx: EvaluateContext = { ...ctx, today: undefined };
+  const stepCtx: EvaluateContext = { ...ctx, today: undefined, dayOver: undefined };
   let prev = evaluatePass([], rules, stepCtx).core;
 
   // Серия дней, набранная до журнала, вехой этой недели не становится

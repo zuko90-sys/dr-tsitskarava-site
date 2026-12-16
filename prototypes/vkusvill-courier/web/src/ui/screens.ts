@@ -3,13 +3,12 @@ import { storeGoal } from '../engine/engine';
 import { RULES } from '../engine/rules';
 import { count, fmtHalf, fmtRating, low, plural } from '../engine/text';
 import type { Snapshot } from '../engine/types';
-import type { AppState } from '../state/store';
+import { REMINDERS, SCREENS, isNewRow, type AppState, type ScreenId } from '../state/store';
 import * as C from './components';
 import { disputable, excuseRule } from '../state/appeals';
 import { ROOKIE_LESSONS } from '../state/scenarios';
 
-export const SCREENS = ['shift', 'feed', 'progress', 'league', 'team', 'slots'] as const;
-export type ScreenId = (typeof SCREENS)[number];
+export { SCREENS, type ScreenId };
 
 // Слова — как в действующем приложении курьеров: там планируют «выход»
 // и начинают «смену», а «слотовые» — это заказы ко времени у покупателя.
@@ -21,31 +20,6 @@ export const TABS: { id: ScreenId; label: string; icon: string }[] = [
   { id: 'team', label: 'Команда', icon: 'team' },
   { id: 'slots', label: 'Выходы', icon: 'calendar' },
 ];
-
-// Три выхода из пяти можно запланировать на сутки раньше, два открываются
-// всем одновременно. Четверг уже занят другим курьером.
-const WEEK_SLOTS = [
-  { d1: 'Пн', d2: '7 дек', time: '09:00 — 15:00', early: true },
-  { d1: 'Вт', d2: '8 дек', time: '14:00 — 20:00', early: false },
-  { d1: 'Ср', d2: '9 дек', time: '09:00 — 15:00', early: true },
-  { d1: 'Чт', d2: '10 дек', time: '14:00 — 20:00', early: true, other: true },
-  { d1: 'Пт', d2: '11 дек', time: '09:00 — 15:00', early: false },
-];
-
-/**
- * На экране вечер четверга: раннее планирование уже открыто, общее откроется
- * в пятницу в 12:00. Поэтому выходы общей очереди пока недоступны никому,
- * а ранние доступны только тем, у кого раннее планирование открыто.
- */
-function weekSlots(mySlots: string[], earlyOpen: boolean, onHold: boolean) {
-  return WEEK_SLOTS.map((r) => ({
-    d1: r.d1, d2: r.d2, time: r.time, early: r.early,
-    state: (r.other ? 'other'
-      : mySlots.includes(r.d1) ? 'mine'
-        : onHold ? 'hold'
-          : r.early && earlyOpen ? 'free' : 'later') as C.SlotState,
-  }));
-}
 
 /** Название магазина условное: в концепте нет настоящих адресов. */
 const STORE_NAME = 'Даркстор «Примерный»';
@@ -71,12 +45,16 @@ export function headOf(state: AppState, screen: ScreenId): [string, string] {
   }
 }
 
-/** День последнего инцидента в журнале — для карточки «после инцидента». */
-function lastIncidentDay(state: AppState): string | null {
-  for (let i = state.events.length - 1; i >= 0; i--) {
-    if (state.events[i].type === 'incident') return state.events[i].at;
+/** Напоминание о выходе и вопрос перед отменой: показываются поверх любого экрана. */
+function notices(state: AppState): string {
+  const parts: string[] = [];
+  if (state.reminder) parts.push(C.reminder(state.reminder.kind, state.reminder.exit, REMINDERS.hours));
+  if (state.ask) {
+    const ask = state.ask;
+    const exit = ask.kind === 'cancel' ? state.exits.find((e) => e.at === ask.at) ?? null : null;
+    parts.push(C.askCard(ask, exit, state.snapshot.access.state === 'paused'));
   }
-  return null;
+  return parts.join('');
 }
 
 /* ─────────────────────────── СМЕНА ─────────────────────────── */
@@ -99,20 +77,22 @@ function shift(s: Snapshot, rookie: boolean, state: AppState): string {
   const warn = isDip(s);
   const parts: string[] = [];
 
-  const lastShift = s.shifts[s.shifts.length - 1];
+  // Что происходит сегодня: выход впереди, смена этого дня закрыта или сегодня без смены
+  const todayShift = s.shifts.find((x) => x.at === state.day);
   const weather = `Сегодня ${low(state.profile.weather)}. Время в пути не учитывается, спешить не нужно.`;
   parts.push(C.live({
     tone: warn ? 'warn' : 'green',
-    text: lastShift ? 'Смена закрыта' : 'Смен на этой неделе ещё не было',
-    meta: lastShift ? low(DAY_NAMES[lastShift.at] ?? lastShift.at) : '',
+    text: state.pending ? `Выход впереди: ${state.pending.time}` : todayShift ? 'Смена закрыта' : 'Сегодня без смены',
+    meta: low(DAY_NAMES[state.day] ?? state.day),
     note: rookie
       ? `${count(s.counters.deliveries, 'заказ', 'заказа', 'заказов')} за первые смены. Если что-то непонятно, спроси наставника. ${weather}`
       : `${count(s.counters.deliveries, 'доставка', 'доставки', 'доставок')} за неделю. ${weather}`,
   }));
 
-  const incidentAt = lastIncidentDay(state);
-  if (incidentAt) parts.push(C.incident(incidentAt, state.incidentAck));
-  parts.push(C.rest(s.load));
+  // Карточка относится к последнему инциденту: у каждого инцидента своя отметка «Я в порядке»
+  const incident = state.incidents[state.incidents.length - 1];
+  if (incident) parts.push(C.incident(incident.at, incident.acked, incident.index));
+  parts.push(C.rest(s.load, state.restOffer));
   parts.push(C.summary(s.summary));
 
   if (rookie) {
@@ -154,7 +134,7 @@ function shift(s: Snapshot, rookie: boolean, state: AppState): string {
     const rows = disputable(state.events);
     const filed = state.appeals.flatMap((ap) => {
       const d = rows.find((r) => r.index === ap.index);
-      return d ? [{ label: d.label, at: d.at, reason: excuseRule(ap.reason)?.label ?? ap.reason }] : [];
+      return d && ap.status === 'pending' ? [{ label: d.label, at: d.at, reason: excuseRule(ap.reason)?.label ?? ap.reason }] : [];
     });
     parts.push(C.fixes(
       s.fixes,
@@ -301,7 +281,9 @@ function slots(s: Snapshot, state: AppState): string {
   if (a.warning) parts.push(C.note(C.esc(a.warning), 'alert', 'warn'));
   if (a.state === 'paused') parts.push(C.recover(a));
 
-  parts.push(C.slots('Следующая неделя', weekSlots(state.mySlots, a.state === 'open', a.hold !== null)));
+  parts.push(C.exitCard(state.nextExit));
+  parts.push(C.weekExits(state.exits));
+  parts.push(C.slots('Следующая неделя', state.slots));
 
   if (s.isRookie) {
     parts.push(C.card({
@@ -329,7 +311,7 @@ function slots(s: Snapshot, state: AppState): string {
 
 /* ─────────────────────────── ЛЕНТА ─────────────────────────── */
 
-function feedScreen(s: Snapshot, unread: number): string {
+function feedScreen(s: Snapshot, unread: number, state: AppState): string {
   const wins = s.feed.filter((f) => f.kind === 'badge' || f.kind === 'level' || f.kind === 'access').length;
 
   return [
@@ -345,7 +327,7 @@ function feedScreen(s: Snapshot, unread: number): string {
         : 'Вех пока нет. Они появятся, когда ты получишь знак, поднимется уровень или изменится раннее планирование.',
     }),
     C.nudges(s.nudges),
-    C.feed(s.feed, unread),
+    C.feed(s.feed, (row) => isNewRow(row, state)),
     C.note('В ленте видно всё, что произошло за неделю, включая полученные знаки и изменения раннего планирования.'),
   ].join('');
 }
@@ -356,11 +338,11 @@ export function renderScreen(state: AppState, screen: ScreenId): string {
   const s = state.snapshot;
   const rookie = s.isRookie;
   switch (screen) {
-    case 'feed': return feedScreen(s, state.unreadFeed);
-    case 'progress': return progress(s, rookie);
-    case 'league': return league(s);
-    case 'team': return team(s, rookie);
-    case 'slots': return slots(s, state);
-    default: return shift(s, rookie, state);
+    case 'feed': return notices(state) + feedScreen(s, state.freshFeed, state);
+    case 'progress': return notices(state) + progress(s, rookie);
+    case 'league': return notices(state) + league(s);
+    case 'team': return notices(state) + team(s, rookie);
+    case 'slots': return notices(state) + slots(s, state);
+    default: return notices(state) + shift(s, rookie, state);
   }
 }

@@ -122,18 +122,19 @@ function afterLastDelivery(events: CourierEvent[]): number {
 
 /* ─────────────────── Время выхода ─────────────────── */
 
-const toMinutes = (clock: string): number => {
+/** «09:00» в минутах от полуночи. */
+export function minutesOf(clock: string): number {
   const [h, m] = clock.split(':').map(Number);
   return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
-};
+}
 
 /** Начало выхода, в минутах от полуночи. */
-export const exitStart = (time: string): number => toMinutes(time.split('–')[0] ?? '');
+export const exitStart = (time: string): number => minutesOf(time.split('–')[0] ?? '');
 
 /** Длина выхода в часах. */
 export function exitHours(time: string): number {
   const [from, to] = time.split('–');
-  const minutes = toMinutes(to ?? '') - toMinutes(from ?? '');
+  const minutes = minutesOf(to ?? '') - minutesOf(from ?? '');
   return minutes > 0 ? Math.round(minutes / 30) / 2 : 0;
 }
 
