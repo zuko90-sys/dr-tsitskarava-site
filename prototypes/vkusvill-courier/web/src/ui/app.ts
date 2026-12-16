@@ -291,9 +291,9 @@ function contestToast(index: number): string {
   const appeal = getState().appeals.find((a) => a.index === index);
   if (appeal?.by === 'system') return 'Подтверждено. Событие больше не учитывается.';
   if (appeal?.by === 'rule') {
-    return `Принято, справка не нужна. Планирование новых выходов приостановлено на ${count(RULES.reliability.sickHoldDays, 'день', 'дня', 'дней')}.`;
+    return `Принято, справка не нужна. Пауза планирования: ${count(RULES.reliability.sickHoldDays, 'день', 'дня', 'дней')}.`;
   }
-  return 'Заявка передана куратору. Пока ответа нет, событие учитывается как раньше.';
+  return 'Заявка у куратора. До ответа событие учитывается как раньше.';
 }
 
 export function start(root: HTMLElement): void {
@@ -383,7 +383,7 @@ export function start(root: HTMLElement): void {
       return;
     }
     if (target.closest('[data-call]')) {
-      toast('В концепте звонки отключены. В приложении отсюда можно позвонить наставнику.');
+      toast('В концепте звонки отключены. В приложении это звонок наставнику.');
       return;
     }
 

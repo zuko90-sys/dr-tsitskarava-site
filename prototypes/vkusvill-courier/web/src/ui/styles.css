@@ -757,8 +757,8 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
 .toast{
   position:fixed;left:12px;bottom:12px;z-index:40;width:calc(100% - 24px);
   background:var(--ink);color:var(--paper);
-  font-size:14px;line-height:1.4;text-align:center;
-  padding:11px 15px;border-radius:14px;
+  font-size:14px;line-height:1.4;text-align:center;text-wrap:balance;
+  padding:11px 12px;border-radius:14px;
   box-shadow:0 8px 24px -8px rgba(18,37,26,.5);
   opacity:0;transform:translateY(8px);pointer-events:none;
   transition:opacity .2s ease,transform .25s cubic-bezier(.22,1,.36,1);
@@ -966,9 +966,10 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
 .doc__p{font-size:14.5px;color:var(--ink-2);margin-top:6px;line-height:1.5}
 .doc__note{font-size:14px;color:var(--ink-2);margin-top:12px;line-height:1.5}
 .doc__list{
-  display:grid;grid-template-columns:1fr 1fr;gap:5px 32px;margin-top:8px;padding-left:20px;list-style:disc;
+  columns:2;column-gap:36px;margin-top:8px;padding-left:20px;list-style:disc;
   font-size:14.5px;line-height:1.45;
 }
+.doc__list li{break-inside:avoid;margin-bottom:5px}
 .doc__foot{font-size:14px;color:var(--ink-2);margin:14px 4px 0;line-height:1.5}
 .doc__scroll{margin-top:10px}
 .doc__show{display:none}
@@ -1112,7 +1113,7 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
   .doc{margin:0;padding:0 12px}
   .doc > .eyebrow,.doc__title,.doc__lead{padding:0 4px}
   .doc__sec{padding:16px 14px;border-radius:18px;margin-top:12px}
-  .doc__list{grid-template-columns:1fr}
+  .doc__list{columns:1}
   .pilot__strip{font-size:15px}
   .pilot__line,.pilot__groups,.map{grid-template-columns:1fr}
 
@@ -1140,6 +1141,10 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
   /* Экран приложения остаётся шириной 360 px: уже него экраны не проверялись */
   .phone{width:382px}
   .roles__cap{display:none}
+  /* Панель узкая: цель шага уходит под название, чтобы не сжимать его до столбика */
+  .step__go{flex-wrap:wrap}
+  .step__t{flex-basis:calc(100% - 40px)}
+  .step__goal{margin-left:36px}
   .pilot__groups{grid-template-columns:1fr 1fr}
   .map{grid-template-columns:1fr}
 }
@@ -1150,6 +1155,10 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
 @media (max-width:339.98px){
   /* «Руководитель» в трети ширины: подпись роли на размер меньше */
   .role b{font-size:12.5px}
+  /* Шесть отметок первых смен по 44 px в ряд: поля экрана и карточки чуть уже */
+  .viewport{padding-left:12px;padding-right:12px}
+  .segs,.remind{margin-left:12px;margin-right:12px}
+  .card{padding:14px}
 }
 @media (max-width:319.98px){
   /* Длинное слово переносится по буквам, а не выходит за карточку */
