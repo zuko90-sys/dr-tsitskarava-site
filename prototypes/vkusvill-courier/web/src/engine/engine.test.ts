@@ -360,6 +360,13 @@ describe('оценки клиентов', () => {
     expect(s.fixes.map((f) => f.title)).toEqual(['Оценок 1–2: 1']);
   });
 
+  it('из равных худших оценок не учитывается первая', () => {
+    expect(forgivenRating([five(), stars('Пн', 1), stars('Вт', 1), stars('Ср', 2)], RULES)).toBe(1);
+    expect(forgivenRating([stars('Пн', 3), five(), stars('Вт', 3)], RULES)).toBe(0);
+    const s = run([five(), stars('Пн', 1), stars('Вт', 1)]);
+    expect(s.feed.filter((f) => f.text === 'Оценка 1').map((f) => [f.at, f.kind])).toEqual([['Вт', 'points'], ['Пн', 'excused']]);
+  });
+
   it('четвёрки и пятёрки учитываются всегда', () => {
     const events: CourierEvent[] = [...fives, stars('Пн', 4)];
     expect(forgivenRating(events, RULES)).toBe(-1);
@@ -727,6 +734,27 @@ describe('надёжность и раннее планирование', () => 
     expect(run([], slots(20, 17)).access.toRecover).toBe(10);   // (17 + 10) / (20 + 10) = 90%
   });
 
+  it('свойство: toRecover точен и при другом пороге, когда расчёт не делится нацело', () => {
+    for (const thresholdPct of [85, 80, 96]) {
+      const rules = withRules({ reliability: { ...RULES.reliability, thresholdPct } });
+      const state = (booked: number, kept: number) => run([], slots(booked, kept), rules).access;
+      let fractional = 0;
+      for (let booked = 1; booked <= 40; booked++) {
+        for (let kept = 0; kept <= booked; kept += 0.5) {
+          const a = state(booked, kept);
+          if (a.state !== 'paused') continue;
+          const n = a.toRecover;
+          const label = `порог ${thresholdPct}%: ${kept} из ${booked}, нужно ${n}`;
+          expect(state(booked + n, kept + n).state, label).toBe('open');
+          expect(state(booked + n - 1, kept + n - 1).state, label).toBe('paused');
+          expect(a.pct, label).toBeLessThan(thresholdPct);
+          if ((thresholdPct * booked - kept * 100) % (100 - thresholdPct) !== 0) fractional++;
+        }
+      }
+      expect(fractional, `порог ${thresholdPct}%`).toBeGreaterThan(20);
+    }
+  });
+
   it('не зависит ни от балла, ни от оценок, ни от жалоб', () => {
     const base = run(attendedDays(5), slots(15, 15)).access;
     const bad = run([
@@ -987,7 +1015,8 @@ describe('не по моей вине', () => {
 describe('инцидент', () => {
   const crash: CourierEvent = { type: 'incident', at: 'Ср' };
   const wed: CourierEvent[] = [
-    complaint('Ср'), complaint('Ср', 'other'), stars('Ср', 1), stars('Ср', 2), stars('Ср', 3), stars('Ср', 4), five('Ср'), tare('Ср'), shift('Ср'),
+    complaint('Ср'), complaint('Ср', 'other'), complaint('Ср', 'late'),
+    stars('Ср', 1), stars('Ср', 2), stars('Ср', 3), stars('Ср', 4), five('Ср'), tare('Ср'), shift('Ср'),
   ];
 
   it('жалобы и оценки ниже четырёх за день инцидента снимаются сами, без заявки', () => {
@@ -999,6 +1028,8 @@ describe('инцидент', () => {
     const lifted = s.feed.filter((f) => f.detail === 'Не учтено: инцидент в этот день');
     expect(lifted.map((f) => f.text)).toEqual(['Оценка 3', 'Оценка 2', 'Оценка 1', 'Жалоба', 'Жалоба на повреждение']);
     expect(lifted.every((f) => f.kind === 'excused' && f.delta === 0)).toBe(true);
+    // Жалоба на опоздание и так не учитывается: снимать нечего, строка у неё прежняя
+    expect(s.feed.find((f) => f.text === 'Жалоба на опоздание')).toMatchObject({ kind: 'points', detail: 'Не учитывается: время в пути зависит от сборки и маршрута.' });
   });
 
   it('порядок внутри дня не важен: инцидент может быть отмечен и до, и после жалобы', () => {
@@ -1200,6 +1231,14 @@ describe('нагрузка', () => {
     expect(run([shift('Пн'), shift('Вт'), shift('Чт'), shift('Пт')]).load.daysInRow).toBe(2);
   });
 
+  it('пустой день тоже обрывает серию, а сегодняшний день ещё не в счёт', () => {
+    expect(run(week(2), { today: 'Вт' }).load.daysInRow).toBe(2);
+    expect(run(week(2), { today: 'Ср' }).load.daysInRow).toBe(2);   // в среду ещё можно выйти
+    expect(run(week(2), { today: 'Чт' }).load.daysInRow).toBe(0);   // среда прошла без работы
+    expect(run([...week(2), five('Чт')]).load.daysInRow).toBe(0);
+    expect(run([...week(2), five('Ср')]).load.daysInRow).toBe(2);
+  });
+
   it('рабочий день — это закрытая смена или доставка', () => {
     expect(run([shift('Пн'), delivery('Вт'), shift('Ср')]).load.daysInRow).toBe(3);
     expect(run([shift('Пн'), attended('Вт'), shift('Ср')]).load.daysInRow).toBe(1);
@@ -1256,6 +1295,10 @@ describe('нагрузка', () => {
     expect(run([...week(6), five('Сб'), shift('Вс'), five('Вс')]).feed.filter((f) => f.kind === 'rest')).toHaveLength(1);
     // Серия, набранная до журнала, вехой этой недели не становится
     expect(run([shift('Пн')], { workedInRowBefore: 6 }).feed.some((f) => f.kind === 'rest')).toBe(false);
+    // Выход на воскресенье отменён, но курьер всё же вышел: подсказка вернулась, а веха прежняя
+    const back = run([...week(6), freeCancel('Вс'), delivery('Вс')]);
+    expect(back.load).toMatchObject({ daysInRow: 7, rest: true });
+    expect(back.feed.filter((f) => f.kind === 'rest').map((f) => [f.at, f.text])).toEqual([['Сб', '6 дней подряд']]);
   });
 
   it('60 часов за неделю: та же подсказка об отдыхе с текстом про часы', () => {

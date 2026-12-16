@@ -67,7 +67,8 @@ export function disputable(events: CourierEvent[], ctx: EvaluateContext = { shif
     if (mark.why === 'excused') row.excused = mark.excuse;
     if (mark.why === 'incident') row.excused = 'incident';
     if (mark.why === 'worst') {
-      row.note = 'Сейчас не учитывается как худшая оценка недели. Если причина подтвердится, не будет учтена и следующая худшая.';
+      row.effect = 'худшая оценка недели, сейчас не учитывается';
+      row.note = 'Если причина подтвердится, не будет учтена и следующая худшая оценка.';
     }
     out.push(row);
   });

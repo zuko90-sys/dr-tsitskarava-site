@@ -2,7 +2,7 @@ import { DAY_NAMES, onDay } from '../engine/days';
 import { RULES } from '../engine/rules';
 import { count, fmtHalf, fmtHours, low, plural } from '../engine/text';
 import type {
-  AccessState, BadgeState, BucketId, FeedEntry, LeagueState, LoadState, Nudge, Praise, Third,
+  AccessState, BadgeState, BucketId, ExcuseId, FeedEntry, LeagueState, LoadState, Nudge, Praise, Third,
 } from '../engine/types';
 import { excusesFor, type Appeal, type Disputable } from '../state/appeals';
 import { icon } from './icons';
@@ -342,7 +342,10 @@ const CHECK_NAME = { system: 'система', curator: 'куратор', none: 
  * сразу. Причину, которую подтверждает система, она сверяет со своими данными
  * за этот день. Остальное проверяет куратор.
  */
-export function appealSheet(items: Disputable[], appeals: Appeal[], picked: number | null): string {
+export function appealSheet(
+  items: Disputable[], appeals: Appeal[], picked: number | null,
+  found: (index: number, reason: ExcuseId) => string | null,
+): string {
   const reasonLabel = (id: string): string => RULES.excuses.find((x) => x.id === id)?.label ?? id;
 
   const rows = items.length === 0
@@ -355,16 +358,23 @@ export function appealSheet(items: Disputable[], appeals: Appeal[], picked: numb
 
       if (d.excused !== undefined) {
         const rule = RULES.excuses.find((x) => x.id === d.excused);
-        const who = rule?.check === 'curator' ? 'решение куратора' : rule?.check === 'none' ? esc(rule.proof) : `подтверждено ${esc(rule?.proof ?? '')}`;
+        // Причину системы подтверждают её данные за этот день: они и названы
+        const data = rule?.check === 'system' ? found(d.index, d.excused) : null;
+        const who = rule?.check === 'none' ? esc(rule.proof)
+          : data !== null ? `Подтверждено: ${esc(data)}` : 'Решение куратора';
         return `<div class="dispute dispute--done">${head}`
           + `<span class="dispute__state dispute__state--ok">${icon('shield', 2)}Не учтено</span>`
-          + `<span class="dispute__why">${esc(reasonLabel(d.excused))} · ${who}</span>`
+          + `<span class="dispute__why">${esc(reasonLabel(d.excused))}. ${who}</span>`
           + '</div>';
       }
       if (filed) {
+        const rule = RULES.excuses.find((x) => x.id === filed.reason);
+        const missed = rule?.check === 'system' && rule.notFound
+          ? `Система не нашла ${esc(rule.notFound)}. Заявка передана куратору: ${esc(APPEAL_TERM)}.`
+          : `Проверяет куратор: ${esc(APPEAL_TERM)}.`;
         return `<div class="dispute dispute--filed">${head}`
           + `<span class="dispute__state">${icon('clock', 2)}На рассмотрении</span>`
-          + `<span class="dispute__why">${esc(reasonLabel(filed.reason))} · проверяет куратор, ${esc(APPEAL_TERM)}</span>`
+          + `<span class="dispute__why">${esc(reasonLabel(filed.reason))}. ${missed}</span>`
           + `<button class="ev" type="button" data-appeal-resolve="${d.index}">Решение куратора: не по вине (демо)</button>`
           + '</div>';
       }
@@ -487,7 +497,7 @@ export function rulesSheet(): string {
     + '</div>'
 
     + '<div class="rules"><p class="rules__h">Чего в правилах нет</p>'
-    + '<div class="rules__none"><span>Скорости доставки, времени в пути и числа заказов: их нет в баллах, знаках, жалобах и комплиментах.</span>'
+    + '<div class="rules__none"><span>Скорости доставки, времени в пути и числа заказов за смену: их нет в баллах, знаках, жалобах и комплиментах.</span>'
     + '<span>Знаков и серий, которые обнуляются. Знака «без происшествий».</span>'
     + '<span>Баллов за сам выход. Пропущенный выход баллов не снимает.</span>'
     + '<span>Влияния балла, уровня, знаков и лиги на выходы, заказы и оплату.</span>'

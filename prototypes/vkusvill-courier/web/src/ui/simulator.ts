@@ -44,7 +44,7 @@ const GROUPS: { label: string; items: Button[] }[] = [
       { label: 'Оценка 5 с комплиментом', make: () => ({ type: 'rating', at: today(), stars: 5, compliment: pick(RULES.compliments).id }) },
       { label: 'Оценка 3', make: () => ({ type: 'rating', at: today(), stars: 3 }) },
       { label: 'Оценка 1', minus: true, make: () => ({ type: 'rating', at: today(), stars: 1 }) },
-      { label: 'Жалоба на повреждение', hint: 'смена с замечанием', minus: true, make: () => ({ type: 'complaint', at: today(), kind: 'damage' }) },
+      { label: 'Жалоба на повреждение', hint: 'замечание', minus: true, make: () => ({ type: 'complaint', at: today(), kind: 'damage' }) },
       { label: 'Жалоба на опоздание', hint: 'не учитывается', make: () => ({ type: 'complaint', at: today(), kind: 'late' }) },
     ],
   },

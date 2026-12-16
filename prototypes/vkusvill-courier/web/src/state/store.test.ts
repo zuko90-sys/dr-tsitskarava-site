@@ -35,7 +35,8 @@ describe('спорные события', () => {
     expect(found[0].effect).toBe('смена этого дня считается с замечанием');
     expect(found[1].kind).toBe('order');
     expect(found[1].note).toBeUndefined();
-    expect(found[2].note).toContain('худшая оценка недели');
+    expect(found[2].effect).toBe('худшая оценка недели, сейчас не учитывается');
+    expect(found[2].note).toBe('Если причина подтвердится, не будет учтена и следующая худшая оценка.');
     expect(found[3].kind).toBe('slot');
     expect(found[3].effect).toBe('учитывается в надёжности выходов');
   });

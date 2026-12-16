@@ -799,14 +799,14 @@ function milestones(at: string, prev: Core, next: Core, shown: Set<string>): Fee
     out.push({ at, kind, text, detail, delta: 0, count: 1, icon });
   };
 
+  // При переходе из новичков полученный знак переезжает в другую группу, но заново не выдаётся:
+  // до события он уже был получен, а сравнение идёт по обеим группам
   const before = new Map([...prev.badges, ...prev.earlyBadges].map((b) => [b.id, b]));
   for (const badge of [...next.badges, ...next.earlyBadges]) {
     const was = before.get(badge.id);
-    // Знак считается полученным один раз: при переходе из новичков он переезжает в другую группу, но не выдаётся заново
-    if (badge.earned && !was?.earned && !shown.has(badge.id)) {
+    if (badge.earned && !was?.earned) {
       row('badge', `Знак «${badge.name}»`, 'Получен. Знак остаётся у тебя.', badge.icon);
     }
-    if (badge.earned) shown.add(badge.id);
     if (badge.tier && was?.tier && was.earned && badge.tier.reached > was.tier.reached) {
       row('badge', `Знак «${badge.name}»: ступень ${badge.tier.reached} из ${badge.tier.of}`, 'Взятая ступень остаётся у тебя.', badge.icon);
     }
@@ -858,8 +858,8 @@ function buildFeed(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateCont
   const stepCtx: EvaluateContext = { ...ctx, today: undefined };
   let prev = evaluatePass([], rules, stepCtx).core;
 
-  // Что уже было у курьера до журнала, вехой не становится
-  const shown = new Set<string>([...prev.badges, ...prev.earlyBadges].filter((b) => b.earned).map((b) => b.id));
+  // Серия дней, набранная до журнала, вехой этой недели не становится
+  const shown = new Set<string>();
   if (prev.load.restReason) shown.add(`rest:${prev.load.restReason}`);
 
   for (let i = 0; i < events.length; i++) {

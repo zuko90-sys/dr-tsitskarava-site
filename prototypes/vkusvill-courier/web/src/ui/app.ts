@@ -1,6 +1,6 @@
 import type { ExcuseId } from '../engine/types';
-import { disputable } from '../state/appeals';
-import { SCENARIOS } from '../state/scenarios';
+import { disputable, systemFinds } from '../state/appeals';
+import { SCENARIOS, scenarioById } from '../state/scenarios';
 import {
   ackIncident, closeSheet, contest, getState, openSheet, pickDispute, resolveAppeal,
   setScenario, setScreen, subscribe, takeRest, toggleCheck, toggleLeague, toggleSlot,
@@ -62,7 +62,8 @@ function shell(state: AppState): string {
     }).join('')
     + '</nav>'
     + (state.sheet === 'appeal'
-      ? appealSheet(disputable(state.events), state.appeals, state.picked)
+      ? appealSheet(disputable(state.events), state.appeals, state.picked,
+        (index, reason) => systemFinds(scenarioById(state.scenarioId), state.events, index, reason))
       : state.sheet === 'rules' ? rulesSheet() : '')
     + '</div></div>'
 

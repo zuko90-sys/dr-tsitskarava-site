@@ -340,7 +340,7 @@ function slots(s: Snapshot, state: AppState): string {
 /* ─────────────────────────── ЛЕНТА ─────────────────────────── */
 
 function feedScreen(s: Snapshot, unread: number): string {
-  const wins = s.feed.filter((f) => f.kind !== 'points' && f.kind !== 'kudos' && f.kind !== 'excused').length;
+  const wins = s.feed.filter((f) => f.kind === 'badge' || f.kind === 'level' || f.kind === 'access').length;
 
   return [
     C.rulesLink(`Правила · версия ${RULES.version}. Что изменилось`),
