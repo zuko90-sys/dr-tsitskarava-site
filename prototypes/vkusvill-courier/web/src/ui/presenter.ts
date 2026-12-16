@@ -62,6 +62,8 @@ interface Lit {
 let lit: Lit | null = null;
 
 const narrow = (): boolean => window.matchMedia('(max-width: 719px)').matches;
+/** Окно ниже телефона (см. стили): страница прокручивается, и телефон может стоять за краем окна. */
+const low = (): boolean => window.matchMedia('(max-height: 639.98px)').matches;
 const calm = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Запомнить, что подсветить после перерисовки. */
@@ -277,6 +279,8 @@ function go(stepIndex: number, spotIndex: number): void {
       // Шторке приложения нужна вся высота экрана, поэтому панель сворачивается
       dockOpen = !target.inSheet;
       toPhone = true;
+    } else if (low()) {
+      toPhone = true;
     }
   });
   if (getState().role !== 'courier') window.scrollTo(0, 0);
@@ -299,9 +303,11 @@ function show(place: { screen: ScreenId; card: string; sheet: SheetId | null; ca
       // Шторке приложения нужна вся высота экрана
       if (place.sheet) dockOpen = false;
       toPhone = true;
+    } else if (low()) {
+      toPhone = true;
     }
   });
-  if (fromOtherRole && !narrow()) window.scrollTo(0, 0);
+  if (fromOtherRole && !narrow() && !low()) window.scrollTo(0, 0);
 }
 
 export function bindPresenter(root: HTMLElement, h: Host): void {
@@ -372,9 +378,9 @@ export function bindPresenter(root: HTMLElement, h: Host): void {
         light(openAppealDemo());
         introOpen = false;
         dockOpen = false;
-        if (narrow()) toPhone = true;
+        if (narrow() || low()) toPhone = true;
       });
-      if (!narrow()) window.scrollTo(0, 0);
+      if (!narrow() && !low()) window.scrollTo(0, 0);
     }
   });
 }

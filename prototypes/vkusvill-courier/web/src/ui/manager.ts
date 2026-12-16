@@ -178,13 +178,18 @@ const MATRIX: { what: string; cells: Record<Category, string> }[] = [
   },
 ];
 
+/** Кнопка, которая открывает экран «Выходы» для этой категории курьера. */
+const showCategory = (c: Category, label: string): string =>
+  `<button class="linkish" type="button" data-show-screen="slots" data-show-card="planning" data-show-category="${c}">${esc(label)}</button>`;
+
 function matrix(): string {
   return '<section class="doc__sec">'
     + '<h3 class="doc__h">Что включено для какой категории курьеров</h3>'
     + '<p class="doc__p">Предварительно, подтверждают юристы. Категория переключается в роли «Курьер», над экраном приложения.</p>'
+    // На телефоне таблица складывается в карточки, и кнопки из её шапки переезжают сюда
+    + `<p class="doc__p doc__show">Показать в телефоне: ${CATEGORIES.map((c) => showCategory(c, low(CATEGORY_NAME[c]))).join(', ')}.</p>`
     + '<div class="doc__scroll"><table class="grid grid--matrix"><thead><tr><th scope="col">Механика</th>'
-    + CATEGORIES.map((c) => `<th scope="col">${CATEGORY_NAME[c]} `
-      + `<button class="linkish" type="button" data-show-screen="slots" data-show-card="planning" data-show-category="${c}">Показать</button></th>`).join('')
+    + CATEGORIES.map((c) => `<th scope="col">${CATEGORY_NAME[c]} ${showCategory(c, 'Показать')}</th>`).join('')
     + '</tr></thead><tbody>'
     + MATRIX.map((row) => `<tr><th scope="row">${esc(row.what)}</th>`
       + CATEGORIES.map((c) => {
