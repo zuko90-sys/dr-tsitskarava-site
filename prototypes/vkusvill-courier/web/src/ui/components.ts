@@ -3,7 +3,7 @@ import { RULES } from '../engine/rules';
 import { cap, count, fill, fmtHalf, fmtHours, low, plural } from '../engine/text';
 import type {
   AccessState, BadgeRule, BadgeState, BucketId, FeedEntry, LeagueState, LevelState, LoadState,
-  Praise, ShiftScore, StoreGoal, Third,
+  DisputeKind, ExcuseId, Praise, ShiftScore, StoreGoal, Third,
 } from '../engine/types';
 import {
   DECLINE_TEMPLATES, NOTE_MAX, excuseRule, excusesFor,
@@ -875,11 +875,17 @@ export function rulesSheet(category: Category): string {
     return `<p class="rules__sub">${esc(BUCKET_NAME[b])}</p>${[...paid, ...zero, ...limit].join('')}`;
   }).join('');
 
-  const excusesByKind: [string, string][] = [
-    ['Жалоба на повреждение', excusesFor('damage').map((x) => x.label).join('; ')],
-    ['Другая жалоба и оценка 1–' + RULES.ratings.disputableUpTo, excusesFor('order').map((x) => x.label).join('; ')],
-    ['Пропущенный выход и поздняя отмена', excusesFor('slot').map((x) => x.label).join('; ')],
-  ];
+  // К каким событиям подходит причина: по таблице disputes из правил
+  const kinds = Object.keys(RULES.disputes) as DisputeKind[];
+  const kindName: Record<DisputeKind, string> = {
+    damage: 'жалоба на повреждение',
+    order: `другая жалоба, оценка 1–${RULES.ratings.disputableUpTo}`,
+    slot: 'пропущенный выход, поздняя отмена',
+  };
+  const fits = (id: ExcuseId): string => {
+    const own = kinds.filter((k) => RULES.disputes[k].includes(id));
+    return own.length === kinds.length ? 'любое спорное событие' : own.map((k) => kindName[k]).join('; ');
+  };
 
   const versions = [...new Set(RULES.changes.map((c) => c.version))];
 
@@ -888,9 +894,9 @@ export function rulesSheet(category: Category): string {
 
     + rulesBlock('Балл смены', points
       + text(`Одна закрытая смена даёт до ${RULES.score.max} баллов. Балл смены равен среднему за закрытые смены недели.`)
-      + text('Смена считается с замечанием, если есть замечание магазина при закрытии или учтённая жалоба за этот день. Жалоба на опоздание не учитывается.')
+      + text('Смена считается с замечанием, если магазин оставил замечание при закрытии. Или если за этот день есть учтённая жалоба. Жалоба на опоздание не учитывается.')
       + text(`Худшая оценка недели ниже ${RULES.ratings.dropWorstBelow} не учитывается. Баллы только прибавляются.`)
-      + text('Баллов не дают сам выход, помощь коллеге, смена с новичком, «спасибо», урок и тест по ПДД.')
+      + text('Без баллов: выход, помощь коллеге, смена с новичком, «спасибо», урок, тест по ПДД.')
       + text('Выходы идут в надёжность, остальное идёт в знаки и в «Тёплые слова».'))
 
     + rulesBlock('Уровни', RULES.levels.map((l, i) => rule(l.name, levelFrom(l.from, i === 0))).join('')
@@ -924,7 +930,7 @@ export function rulesSheet(category: Category): string {
         + rule('Остальные выходы открываются всем', `${onDay(R.generalOpens.day)} в ${R.generalOpens.time}`)
         + rule('Доля ранних выходов', `${R.earlySharePct}%`)
         + rule(`Первые ${first}`, 'открыто без условий')
-        + rule('Новичка предупредим о надёжности', `с ${R.rookieWarnFrom}-й смены`)
+        + rule('Приложение предупредит новичка о надёжности', `с ${R.rookieWarnFrom}-й смены`)
         + rule('Пауза планирования после причины «Заболел»', days(R.sickHoldDays))
         + text('Запасной пропуск раннее планирование не останавливает. Порог одинаковый для всех.')
         + text('Пауза временная: старые пропуски выходят из расчёта. На заказы и оплату пауза не влияет.'))
@@ -938,12 +944,13 @@ export function rulesSheet(category: Category): string {
       + rule('Посоветует закончить', `от ${count(RULES.load.stopAfterHours, 'часа', 'часов', 'часов')} за день`)
       + text('Рабочим считается день с закрытой сменой или доставкой.'))
 
-    + rulesBlock('Не по моей вине', RULES.excuses.map((x) => `<div class="rules__row"><span>${esc(x.label)}</span><b class="rules__who">${CHECK_NAME[x.check]}</b></div>`).join('')
+    + rulesBlock('Не по моей вине', RULES.excuses.map((x) => '<div class="rules__change">'
+      + `<span class="rules__pair"><span>${esc(x.label)}</span><b class="rules__who">${CHECK_NAME[x.check]}</b></span>`
+      + `<span class="rules__fit">Подходит: ${esc(fits(x.id))}</span></div>`).join('')
       + text('«Система» сверяет причину со своими данными за этот день. Если данных нет, заявку смотрит куратор.')
       + text(`${APPEAL_TERM} Пока ответа нет, событие учитывается как раньше.`)
       + text('Куратор может отказать только с письменной причиной. Можно не согласиться: напиши на Горячую линию.')
       + text(`Жалобы и оценки ниже ${RULES.ratings.lowBelow} за день инцидента не учитываются без заявки.`)
-      + excusesByKind.map(([k, v]) => `<div class="rules__change"><span class="rules__date">${esc(k)}</span><span>${esc(v)}.</span></div>`).join('')
       + (category === 'partner' ? text('Решения о сменах и оплате принимает твоя компания.') : ''))
 
     + rulesBlock('Цель магазина', rule('Заказов без замечаний за неделю, не меньше', `${RULES.team.targetPct}%`)

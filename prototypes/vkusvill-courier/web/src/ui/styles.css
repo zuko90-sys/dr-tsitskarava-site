@@ -686,9 +686,11 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
 .rules__row{display:flex;justify-content:space-between;align-items:baseline;gap:14px;font-size:14px;color:var(--ink-2);padding:7px 0;border-bottom:1px solid var(--line-soft)}
 .rules__row span{min-width:0}
 .rules__row b{flex:none;font-weight:600;color:var(--ink);text-align:right;white-space:nowrap}
-.rules__row b.rules__who{font-size:12.5px;color:var(--ink-2);font-weight:500;white-space:nowrap}
 .rules__change{display:flex;flex-direction:column;gap:2px;font-size:14px;line-height:1.45;color:var(--ink-2);padding:8px 0;border-bottom:1px solid var(--line-soft)}
 .rules__date{font-size:12.5px;color:var(--green-deep);font-weight:600}
+.rules__pair{display:flex;justify-content:space-between;align-items:baseline;gap:14px}
+.rules__pair b.rules__who{flex:none;font-size:12.5px;color:var(--ink-2);font-weight:500}
+.rules__fit{font-size:12.5px;color:var(--ink-3)}
 .rules__none{display:flex;flex-direction:column;gap:6px;font-size:14px;line-height:1.45;color:var(--ink-2);padding-left:18px;list-style:disc;margin-top:4px}
 .rules .card__note{margin-top:8px}
 .rules .btn{align-self:flex-start;margin-top:10px}
