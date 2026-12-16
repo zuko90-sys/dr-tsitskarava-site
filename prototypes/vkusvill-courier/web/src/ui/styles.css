@@ -131,9 +131,11 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .tag{color:var(--amber);border:1px solid var(--amber-line);background:var(--amber-soft)}
 .tag--own{color:var(--green-deep);border-color:var(--green-line);background:var(--green-soft)}
 .linkish{
-  display:inline;font-size:inherit;font-weight:600;color:var(--green-deep);
+  position:relative;display:inline;font-size:inherit;font-weight:600;color:var(--green-deep);
   text-decoration:underline;text-underline-offset:2px;
 }
+/* Ссылка стоит в строке текста, а область нажатия у неё высотой 44 px */
+.linkish::after{content:"";position:absolute;inset:-12px -6px}
 .linkish:hover{text-decoration-thickness:2px}
 
 /* Переключатели над телефоном */
@@ -145,7 +147,7 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
   background:var(--surface);border:1px solid var(--line);
 }
 .pick__b{
-  min-height:40px;padding:4px 12px;border-radius:10px;
+  min-height:44px;padding:4px 12px;border-radius:10px;
   font-size:13px;font-weight:600;color:var(--ink-2);white-space:nowrap;line-height:1.2;
   transition:background .15s ease,color .15s ease;
 }
@@ -1031,7 +1033,7 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
   .controls{flex-direction:column;gap:8px;padding:0 16px 14px}
   .pick{flex-direction:column;align-items:stretch;gap:4px}
   .pick__row{display:grid;grid-template-columns:repeat(3,1fr)}
-  .pick__b{min-height:44px;padding:4px 6px;white-space:normal}
+  .pick__b{padding:4px 6px;white-space:normal}
 
   /* Экран приложения на всю ширину, без рамки телефона */
   .stage{gap:0}

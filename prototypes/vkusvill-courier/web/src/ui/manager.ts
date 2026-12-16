@@ -69,8 +69,8 @@ function goals(): string {
     + `<th scope="col">Механика в прототипе ${sample}</th>`
     + `<th scope="col">Показатель пилота ${fromReport}</th></tr></thead><tbody>`
     + GOALS.map((g) => `<tr><th scope="row">${esc(g.goal)}</th>`
-      + `<td data-th="Механика в прототипе">${esc(g.how)}${g.step !== undefined ? ` ${toStep(g.step)}` : ''}</td>`
-      + `<td data-th="Показатель пилота">${esc(g.metric)}</td></tr>`).join('')
+      + `<td data-th="Механика в прототипе · пример">${esc(g.how)}${g.step !== undefined ? ` ${toStep(g.step)}` : ''}</td>`
+      + `<td data-th="Показатель пилота · из отчёта">${esc(g.metric)}</td></tr>`).join('')
     + '</tbody></table></div>'
     + `<p class="doc__note">Размер эффекта покажет только собственный пилот с контрольной группой дарксторов. ${fromReport}</p>`
     + '</section>';
@@ -178,7 +178,7 @@ const MATRIX: { what: string; cells: Record<Category, string> }[] = [
 function matrix(): string {
   return '<section class="doc__sec">'
     + '<h3 class="doc__h">Что включено для какой категории курьеров</h3>'
-    + '<p class="doc__p">Предварительно, подтверждают юристы. Категорию можно переключить над телефоном в роли «Курьер».</p>'
+    + '<p class="doc__p">Предварительно, подтверждают юристы. Категория переключается в роли «Курьер», над экраном приложения.</p>'
     + '<div class="doc__scroll"><table class="grid grid--matrix"><thead><tr><th scope="col">Механика</th>'
     + CATEGORIES.map((c) => `<th scope="col">${CATEGORY_NAME[c]} `
       + `<button class="linkish" type="button" data-show-screen="slots" data-show-card="planning" data-show-category="${c}">Показать</button></th>`).join('')
