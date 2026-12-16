@@ -1,4 +1,4 @@
-import { disputeKind, markAll, pointRuleFor } from '../engine/engine';
+import { disputeKind, excuseOf, markAll, pointRuleFor } from '../engine/engine';
 import { RULES } from '../engine/rules';
 import type { CourierEvent, DisputeKind, EvaluateContext, ExcuseId, ExcuseRule } from '../engine/types';
 import type { QueueSample, Scenario } from './scenarios';
@@ -14,7 +14,7 @@ import type { QueueSample, Scenario } from './scenarios';
  * Причины бывают трёх родов (таблица excuses в правилах). Одни подтверждает
  * система, и только при совпадении со своими данными за этот день: без
  * совпадения заявка уходит куратору. Другие сразу проверяет куратор.
- * Причина «Заболел» принимается без проверки, но приостанавливает
+ * Причина «Болею» принимается без проверки, но приостанавливает
  * планирование новых выходов. Куратор может согласиться или отказать,
  * отказ бывает только с письменной причиной.
  */
@@ -22,7 +22,7 @@ import type { QueueSample, Scenario } from './scenarios';
 /** pending: ждёт куратора; approved: событие не учитывается; declined: куратор отказал, событие учитывается. */
 export type AppealStatus = 'pending' | 'approved' | 'declined';
 
-/** Кто принял решение: система по своим данным, куратор или само правило (причина «Заболел»). */
+/** Кто принял решение: система по своим данным, куратор или само правило (причина «Болею»). */
 export type AppealBy = 'system' | 'curator' | 'rule';
 
 /** Заявка курьера: какое событие, по какой причине и чем она закончилась. */
@@ -53,6 +53,7 @@ export const DECLINE_TEMPLATES = [
   'В записи сборки заказ упакован без замечаний.',
   'В чате заказа нет сообщения, что клиент не открыл дверь.',
   'В журнале расписания этот выход не менялся.',
+  'Запись о закрытии смены подтверждена фотографией.',
 ];
 
 /** Текст пояснения или отказа: без пробелов по краям и не длиннее NOTE_MAX. null: текста нет или он слишком длинный. */
@@ -81,11 +82,13 @@ const EFFECT: Record<DisputeKind, string> = {
   slot: 'учитывается в надёжности выходов',
   damage: 'смена этого дня считается с замечанием',
   order: 'смена этого дня считается с замечанием',
+  store: 'смена этого дня считается с замечанием',
 };
 
 /**
  * Что курьер может оспорить: пропущенный выход и позднюю отмену, жалобу
- * (кроме жалобы на опоздание, она и так не учитывается) и оценку 1–2.
+ * (кроме жалобы на опоздание, она и так не учитывается), оценку 1–2,
+ * замечание магазина при закрытии смены и запись «тара сдана не вся».
  * Жалобы и оценки за день инцидента стоят в списке уже снятыми.
  * Худшая оценка недели тоже в списке: если её причина подтвердится,
  * не будет учтена следующая худшая.
@@ -101,8 +104,14 @@ export function disputable(events: CourierEvent[], ctx: EvaluateContext = { shif
     const row: Disputable = {
       index, at: e.at, kind,
       label: pointRuleFor(e, RULES)?.label ?? e.type,
-      effect: e.type === 'rating' ? 'входит в среднюю оценку недели' : EFFECT[kind],
+      effect: e.type === 'rating' ? 'входит в среднюю оценку недели'
+        : e.type === 'tare_returned' ? 'за тару в эту смену нет баллов' : EFFECT[kind],
     };
+    // Снятая запись магазина остаётся в счёте исправленной, поэтому причина читается с самого события
+    if (kind === 'store') {
+      const excuse = excuseOf(e, RULES);
+      if (excuse) row.excused = excuse;
+    }
     if (mark.why === 'excused') row.excused = mark.excuse;
     if (mark.why === 'incident') row.excused = 'incident';
     if (mark.why === 'worst') {

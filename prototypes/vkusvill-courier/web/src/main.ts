@@ -17,7 +17,7 @@ function installManifest(): void {
       + "<path d='M32 16a16 16 0 1 1-16 16' fill='none' stroke='#fff' stroke-width='6' stroke-linecap='round'/></svg>",
     );
     const manifest = {
-      name: 'Мотивация курьеров — концепт',
+      name: 'Мотивация курьера: концепт',
       short_name: 'Концепт',
       lang: 'ru',
       start_url: location.href,

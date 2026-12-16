@@ -114,7 +114,7 @@ describe('спорные события', () => {
     expect(slotReasons).toEqual(['company', 'health', 'app_failure', 'weather', 'incident', 'other']);
     expect(order).toEqual(['customer', 'store_delay', 'app_failure', 'incident', 'weather', 'other']);
     expect(damage).toEqual(['packing', 'incident', 'weather', 'other']);
-    // «Заболел» объясняет только выход
+    // «Болею» объясняет только выход
     expect(order).not.toContain('health');
     expect(damage).not.toContain('health');
   });
@@ -880,7 +880,7 @@ describe('не по моей вине', () => {
   });
 });
 
-describe('причина «Заболел»', () => {
+describe('причина «Болею»', () => {
   beforeEach(() => start('dip'));
 
   it('принимается сразу, без справки, и приостанавливает планирование новых выходов на три дня', () => {
@@ -1892,7 +1892,7 @@ describe('симулятор: что изменилось', () => {
       + ' · Выход в воскресенье: отработан · Новых строк в «Событиях»: 5',
     );
 
-    // Общее сравнение годится и для действий курьера: причина «Заболел» ставит паузу планирования
+    // Общее сравнение годится и для действий курьера: причина «Болею» ставит паузу планирования
     start('dip');
     const before = st();
     contest(misses()[0].index, 'health');

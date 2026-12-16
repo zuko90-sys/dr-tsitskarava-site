@@ -54,7 +54,7 @@ const EXIT_WORD: Record<ExitStatus, string> = {
   confirmed: 'подтверждён',
   handing: 'передаётся коллегам',
   handed: 'взял коллега, пропуска нет',
-  cancelled: 'отменён бесплатно',
+  cancelled: 'отменён вовремя',
   late: 'отменён позже срока',
   attended: 'отработан',
   missed: 'пропущен',
@@ -252,7 +252,8 @@ function defs(): Def[] {
     eventButton('client', 'Спасибо от клиента', NO_POINTS, () => ({ type: 'client_thanks' }), { where: () => PRAISE }),
     eventButton('lesson', 'Урок пройден', NO_POINTS, (s) => {
       const topic = nextLesson(s);
-      return topic === null ? null : { type: 'training', topic };
+      if (topic === null) return null;
+      return s.snapshot.isRookie ? { type: 'training', topic } : { type: 'training', topic, course: true };
     }, { quiet: 'Урок баллов не даёт', where: (s) => (s.snapshot.isRookie ? { screen: 'week', card: 'lessons' } : BADGES) }),
     eventButton('incident', 'Падение или ДТП', 'ни на что не влияет', () => ({ type: 'incident' }),
       { where: () => ({ screen: 'week', card: 'incident' }) }),

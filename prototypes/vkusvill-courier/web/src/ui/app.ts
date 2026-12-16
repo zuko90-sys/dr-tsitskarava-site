@@ -3,7 +3,7 @@ import { count } from '../engine/text';
 import type { ExcuseId } from '../engine/types';
 import {
   ackIncident, askCancelExit, askHandExit, batch, closeSheet, confirmAsk, confirmExit, contest,
-  dismissAsk, getState, openSheet, passLesson, pickDispute, setScreen, subscribe,
+  dismissAsk, getState, logFull, openSheet, passLesson, pickDispute, setScreen, subscribe,
   takeRest, toggleLeague, toggleSlot,
   type AppState, type ScreenId, type SheetId,
 } from '../state/store';
@@ -301,10 +301,15 @@ function contestToast(index: number): string {
   const appeal = getState().appeals.find((a) => a.index === index);
   if (appeal?.by === 'system') return 'Подтверждено. Событие больше не учитывается.';
   if (appeal?.by === 'rule') {
-    return `Принято, справка не нужна. Пауза планирования: ${count(RULES.reliability.sickHoldDays, 'день', 'дня', 'дней')}.`;
+    // У курьера партнёра и штатного планирования нет, поэтому о паузе им не говорят
+    if (getState().category !== 'self') return 'Принято, справка не нужна.';
+    return `Принято, справка не нужна. Новые выходы не планируются ${count(RULES.reliability.sickHoldDays, 'день', 'дня', 'дней')} со дня пропуска.`;
   }
   return 'Заявка у куратора. До ответа событие учитывается как раньше.';
 }
+
+/** Кнопки телефона, которые меняют журнал показа. */
+const ACTIONS = '[data-reason], [data-exit-confirm], [data-ask-yes], [data-rest], [data-ack], [data-league], [data-slot], [data-check]';
 
 export function start(root: HTMLElement): void {
   mount = root;
@@ -317,6 +322,9 @@ export function start(root: HTMLElement): void {
     const sheetOpen = target.closest<HTMLElement>('[data-sheet-open]');
     if (sheetOpen?.dataset.sheetOpen) { openSheet(sheetOpen.dataset.sheetOpen as SheetId); return; }
     if (target.closest('[data-sheet-close]')) { closeTop(); return; }
+
+    // Журнал показа заполнен: действие не выполнится, и об этом нужно сказать
+    if (logFull() && target.closest(ACTIONS)) { toast('Слишком много действий. Сбрось сценарий.'); return; }
 
     // Спорная строка в «Событиях»: шторка открывается сразу на этом событии
     const dispute = target.closest<HTMLElement>('[data-dispute]');
@@ -356,14 +364,19 @@ export function start(root: HTMLElement): void {
     if (exitCancel?.dataset.exitCancel) { askCancelExit(exitCancel.dataset.exitCancel); return; }
     if (target.closest('[data-ask-yes]')) {
       const ask = getState().ask;
-      if (confirmAsk() && ask?.kind === 'hand') toast('Выход передаётся. Пока его не взяли, он остаётся за тобой.');
+      const late = ask?.kind === 'cancel' && getState().exits.find((x) => x.at === ask.at)?.cancel === 'late';
+      if (!confirmAsk()) return;
+      if (ask?.kind === 'hand') toast('Выход передаётся. Пока его не взяли, он остаётся за тобой.');
+      else if (ask?.kind === 'cancel') {
+        toast(late ? 'Выход отменён позже срока. В надёжности это половина пропуска.' : 'Выход отменён. В надёжности он не учитывается.');
+      }
       return;
     }
     if (target.closest('[data-ask-no]')) { dismissAsk(); return; }
 
     // Сообщение показывается, только если выход действительно отменён
     if (target.closest('[data-rest]')) {
-      if (takeRest()) toast('Выход отменён бесплатно. В надёжности он не учитывается.');
+      if (takeRest()) toast('Выход отменён. В надёжности он не учитывается.');
       return;
     }
     const ack = target.closest<HTMLElement>('[data-ack]');
@@ -447,7 +460,7 @@ export function start(root: HTMLElement): void {
     if (e.key === 'Tab') {
       const sheet = mount.querySelector<HTMLElement>('.sheet');
       if (!sheet || !at || !sheet.contains(at)) return;
-      const items = [...sheet.querySelectorAll<HTMLElement>('button, textarea, a[href]')]
+      const items = [...sheet.querySelectorAll<HTMLElement>('button, textarea, a[href], [tabindex="0"]')]
         .filter((el) => !el.hasAttribute('disabled') && el.getClientRects().length > 0);
       const first = items[0];
       const end = items[items.length - 1];

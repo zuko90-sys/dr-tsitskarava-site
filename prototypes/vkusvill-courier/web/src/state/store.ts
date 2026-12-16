@@ -262,7 +262,7 @@ function exitViews(w: World, s: Scenario): ExitView[] {
 
 /**
  * free: можно выбрать сейчас; mine: выбран; taken: занят другим курьером;
- * later: ещё не открылся (когда откроется, сказано в opens); hold: пауза после причины «Заболел».
+ * later: ещё не открылся (когда откроется, сказано в opens); hold: пауза после причины «Болею».
  */
 export type SlotState = 'free' | 'mine' | 'taken' | 'later' | 'hold';
 
@@ -338,7 +338,9 @@ function todayEvent(raw: unknown, day: string): CourierEvent | null {
     }
     case 'complaint': return { type: 'complaint', at, kind: raw.kind };
     case 'kudos': return isText(raw.from) && isText(raw.text) ? { type: 'kudos', at, from: raw.from, text: raw.text } : null;
-    case 'training': return isText(raw.topic) ? { type: 'training', at, topic: raw.topic } : null;
+    case 'training':
+      if (!isText(raw.topic)) return null;
+      return raw.course === true ? { type: 'training', at, topic: raw.topic, course: true } : { type: 'training', at, topic: raw.topic };
     case 'delivery': case 'helped': case 'mentored': case 'client_thanks': case 'incident':
       return { type: raw.type, at };
     default: return null;
@@ -439,7 +441,7 @@ function apply(w: World, a: DemoAction, s: Scenario): World | null {
       if (rule.id === 'other' && a.note === undefined) return null;
       const base = { index: a.index, reason: a.reason, ...(a.note !== undefined ? { note: a.note } : {}) };
 
-      // «Заболел» принимается без проверки. Систему спрашивают о её данных за день события.
+      // «Болею» принимается без проверки. Систему спрашивают о её данных за день события.
       const found = rule.check === 'system' ? systemFinds(s, w.events, a.index, a.reason) : null;
       if (rule.check === 'none' || found !== null) {
         const appeal: Appeal = found !== null
@@ -920,6 +922,11 @@ function restore(): void {
 
 /* ─────────────────────────── ДЕЙСТВИЯ: МИР ─────────────────────────── */
 
+/** Журнал действий показа заполнен: новые действия не принимаются, пока сценарий не сброшен. */
+export function logFull(): boolean {
+  return log.length >= LOG_MAX;
+}
+
 /** Можно ли сейчас выполнить действие. Симулятор по этому включает и выключает кнопки. */
 export function can(action: DemoAction): boolean {
   return log.length < LOG_MAX && apply(world, action, scenarioById(nav.scenarioId)) !== null;
@@ -1050,7 +1057,7 @@ export function passLesson(item: number): boolean {
 
 /**
  * Оспорить событие, назвав причину.
- * «Заболел» принимается сразу. Причину, которую подтверждает система, она
+ * «Болею» принимается сразу. Причину, которую подтверждает система, она
  * подтверждает только при совпадении со своими данными за день события,
  * иначе заявка уходит куратору. У причины «Другое» пояснение обязательно.
  * До решения куратора ничего не меняется.

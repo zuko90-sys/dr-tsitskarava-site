@@ -6,7 +6,7 @@ import { disputable, type Disputable } from '../state/appeals';
 import { MENTOR, ROOKIE_LESSONS, STORE, scenarioById } from '../state/scenarios';
 import {
   REMINDERS, isNewDecision, isNewRow,
-  type AppState, type ScreenId,
+  type AppState, type ExitView, type ScreenId,
 } from '../state/store';
 import * as C from './components';
 
@@ -155,7 +155,7 @@ function profile(state: AppState): string {
  * Отметки первых смен: что происходит на каждой. Номера трёх отметок взяты
  * из правил: знак за тару, предупреждение о надёжности и конец первых смен.
  */
-function milestones(s: Snapshot): C.Milestone[] {
+function milestones(s: Snapshot, self: boolean): C.Milestone[] {
   const tare = RULES.rookieBadges.find((b) => b.id === 'tare_first');
   const next = RULES.levels[1];
   const r = RULES.reliability;
@@ -164,10 +164,12 @@ function milestones(s: Snapshot): C.Milestone[] {
     { at: 3, title: '3-я смена.', text: 'Первые уроки из списка ниже: сборка, сроки годности, возврат у двери.' },
     { at: tare?.need ?? 5, title: `${tare?.need ?? 5}-я смена.`, text: `Знак «${tare?.name ?? 'Тара в порядке'}», если вся тара возвращалась в магазин.` },
     { at: 10, title: '10-я смена.', text: 'Разговор с куратором: что получается и что мешает.' },
-    { at: r.rookieWarnFrom, title: `${r.rookieWarnFrom}-я смена.`, text: `С этой смены приложение предупредит, если надёжность выходов ниже ${r.thresholdPct}%.` },
+    ...(self ? [{ at: r.rookieWarnFrom, title: `${r.rookieWarnFrom}-я смена.`, text: `С этой смены приложение предупредит, если надёжность выходов ниже ${r.thresholdPct}%.` }] : []),
     {
       at: s.rookieShifts, title: `${s.rookieShifts}-я смена.`,
-      text: `Уровень «${next?.name ?? ''}». Раннее планирование дальше зависит от надёжности выходов. Лигу можно включить, если захочешь. ${next?.perk ?? ''} Пример; решает компания.`,
+      text: self
+        ? `Уровень «${next?.name ?? ''}». Раннее планирование дальше зависит от надёжности выходов. Лигу можно включить, если захочешь. ${next?.perk ?? ''} Пример; решает компания.`
+        : `Уровень «${next?.name ?? ''}». Первые смены закончены.`,
     },
   ];
   return marks.sort((a, b) => a.at - b.at);
@@ -189,7 +191,7 @@ function week(state: AppState, ui: Ui): string {
   }));
 
   if (s.isRookie) {
-    const marks = milestones(s);
+    const marks = milestones(s, self);
     const ahead = marks.findIndex((m) => m.at > s.level.done);
     parts.push(C.firstShifts({
       done: s.level.done, total: s.rookieShifts, marks,
@@ -231,7 +233,7 @@ function progress(state: AppState, ui: Ui): string {
 
   return [
     C.level(s.level),
-    C.levelPerks(s.level.current.id),
+    C.levelPerks(s.level.current.id, state.category),
     C.scales([
       { what: 'Балл смены', term: 'неделя', gives: 'сравнение со своим средним' },
       { what: 'Уровень', term: 'все закрытые смены', gives: 'подарок или новая роль (пример)' },
@@ -289,7 +291,9 @@ function team(state: AppState): string {
       parts.push(now >= at
         ? C.card({
           id: 'mentor', label: 'Наставничество', title: 'Можно стать наставником новичка',
-          note: `Это даёт уровень «${level.name}». Смен с новичком на этой неделе: ${led}. Чтобы взять новичка, скажи куратору.`,
+          note: state.category === 'partner'
+            ? `Это даёт уровень «${level.name}». Смен с новичком на этой неделе: ${led}. Наставничество согласуй со своей компанией.`
+            : `Это даёт уровень «${level.name}». Смен с новичком на этой неделе: ${led}. Чтобы взять новичка, скажи куратору.`,
         })
         : C.card({
           id: 'mentor', tone: 'flat', label: 'Наставничество', title: `Наставником можно стать с уровня «${level.name}»`,
@@ -298,7 +302,7 @@ function team(state: AppState): string {
     }
   }
 
-  parts.push(C.note('Число заказов не считается. Кто сколько вложил, не показывается. Магазины между собой не сравниваются.', 'team'));
+  parts.push(C.note('Сколько заказов привёз каждый, не считается и не показывается. Магазины между собой не сравниваются.', 'team'));
   parts.push(C.rulesLink());
   return parts.join('');
 }
@@ -329,9 +333,11 @@ function feedScreen(state: AppState, ui: Ui): string {
 function slots(state: AppState): string {
   const s = state.snapshot;
   const next = state.nextExit;
+  // Передачи выхода коллеге у курьера партнёра и штатного нет: начатая передача показана обычным выходом
+  const own = (e: ExitView): ExitView => (state.category !== 'self' && e.status === 'handing' ? { ...e, status: 'planned' } : e);
   const exit = C.exitCard({
-    exit: next,
-    others: state.exits.filter((e) => e !== next),
+    exit: next ? own(next) : null,
+    others: state.exits.filter((e) => e !== next).map(own),
     remind: state.reminder && next && state.reminder.exit.at === next.at ? state.reminder.kind : null,
     hours: REMINDERS.hours,
     category: state.category,

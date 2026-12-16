@@ -9,7 +9,7 @@ import { curatorPage } from './curator';
 import { icon } from './icons';
 import { managerPage } from './manager';
 import { eventsTab } from './simulator';
-import { TOUR, openAppealDemo, openSpot, type Step, type Target } from './tour';
+import { TOUR, fileDemoClaim, openAppealDemo, openSpot, type Step, type Target } from './tour';
 
 /**
  * Слой показа: всё, что на странице вокруг телефона. Шапка с пометкой концепта,
@@ -63,7 +63,7 @@ let lit: Lit | null = null;
 
 const narrow = (): boolean => window.matchMedia('(max-width: 719px)').matches;
 /** Окно ниже телефона (см. стили): страница прокручивается, и телефон может стоять за краем окна. */
-const low = (): boolean => window.matchMedia('(max-height: 639.98px)').matches;
+const low = (): boolean => window.matchMedia('(max-height: 759.98px)').matches;
 const calm = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Запомнить, что подсветить после перерисовки. */
@@ -87,7 +87,7 @@ function top(state: AppState, install: boolean): string {
     + '</div>'
     + '<h1 class="top__title">Мотивация курьера: концепт раздела для курьерского приложения</h1>'
     + '<p class="top__lead">Помогает удержать новичков, сократить пропуски выходов и замечания к заказам. '
-    + 'Скорость и число заказов не поощряет.</p>'
+    + 'Скорость и число заказов за смену не поощряет.</p>'
     + '</header>';
 }
 
@@ -131,6 +131,7 @@ function stepItem(s: Step, i: number, at: number | null): string {
       ? `<p class="step__try"><b>Попробуйте.</b> ${esc(s.try)}`
         + `${s.tryInEvents ? ' <button class="linkish" type="button" data-panel="events">Открыть «События»</button>' : ''}</p>`
       : '')
+    + (s.quickClaim ? '<p class="step__try"><button class="btn" type="button" data-demo-quick>Подать заявку за курьера и открыть куратора</button></p>' : '')
     + '<div class="step__spots"><span class="step__cap">Показать:</span>'
     + s.spots.map((x, j) => `<button class="spot" type="button" data-spot="${i}:${j}"`
       + `${j === spotAt ? ' aria-current="true"' : ''}>${esc(x.label)}</button>`).join('')
@@ -158,6 +159,8 @@ function tourTab(state: AppState): string {
     + (at === null ? '<button class="btn btn--ok tour__start" type="button" data-step="0">Начать с шага 1</button>' : '')
     + '</div>'
     + `<ol class="tour__list">${TOUR.map((s, i) => stepItem(s, i, at)).join('')}</ol>`
+    + '<p class="tour__after">Числа с пометкой «из отчёта» взяты из открытых источников и по первоисточникам ещё не сверены. '
+    + 'Список для сверки дан в приложении А отчёта.</p>'
     + '<p class="tour__after">Цели компании, показатели пилота и вопросы собраны в роли «Руководитель». '
     + '<button class="linkish" type="button" data-role="manager">Открыть</button></p>'
     + '</div>';
@@ -371,6 +374,12 @@ export function bindPresenter(root: HTMLElement, h: Host): void {
         sheet: (d.showSheet as SheetId | undefined) ?? null,
         category: (d.showCategory as Category | undefined) ?? null,
       });
+      return;
+    }
+    if (target.closest('[data-demo-quick]')) {
+      let ok = false;
+      host.act(() => { ok = fileDemoClaim(); if (ok) { introOpen = false; dockOpen = false; } });
+      if (ok) window.scrollTo(0, 0);
       return;
     }
     if (target.closest('[data-demo-claim]')) {

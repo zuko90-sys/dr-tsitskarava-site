@@ -79,7 +79,7 @@ export function summarize(
   }
 
   if (core.load.restReason === 'days') {
-    more.push(`${cap(count(core.load.daysInRow, 'день', 'дня', 'дней'))} подряд. Пора отдохнуть. Завтрашний выход можно отменить бесплатно.`);
+    more.push(`${cap(count(core.load.daysInRow, 'рабочий день', 'рабочих дня', 'рабочих дней'))} подряд. Пора отдохнуть. Выход, запланированный на завтра, можно отменить без последствий.`);
   } else if (core.load.restReason === 'hours') {
     more.push(`${cap(fmtHours(core.load.hours))} за неделю. Пора отдохнуть.`);
   }

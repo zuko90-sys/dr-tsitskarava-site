@@ -101,7 +101,7 @@ function day(at: string, d: Day): CourierEvent[] {
 
   rep(d.helped ?? 0, () => ({ type: 'helped', at }));
   rep(d.mentored ?? 0, () => ({ type: 'mentored', at }));
-  for (const topic of d.lessons ?? []) out.push({ type: 'training', at, topic });
+  for (const topic of d.lessons ?? []) out.push(ROOKIE_LESSONS.includes(topic) ? { type: 'training', at, topic } : { type: 'training', at, topic, course: true });
   for (const k of d.kudos ?? []) out.push({ type: 'kudos', at, from: k.from, text: k.text });
 
   if (d.tare) out.push({ type: 'tare_returned', at, all: d.tare === 'all' });

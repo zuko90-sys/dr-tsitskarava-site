@@ -33,6 +33,9 @@ export function disputeKind(event: CourierEvent, rules: RulesConfig): DisputeKin
     case 'complaint': return event.kind === 'damage' ? 'damage' : event.kind === 'other' ? 'order' : null;
     case 'rating': return event.stars <= rules.ratings.disputableUpTo ? 'order' : null;
     case 'slot_missed': return !event.warnedAhead || event.late === true ? 'slot' : null;
+    // Запись магазина: замечание при закрытии смены и тара, сданная не вся
+    case 'shift_closed': return event.clean ? null : 'store';
+    case 'tare_returned': return event.all ? null : 'store';
     default: return null;
   }
 }
@@ -48,6 +51,18 @@ export function excuseOf(event: CourierEvent, rules: RulesConfig): ExcuseId | nu
   const kind = disputeKind(event, rules);
   if (kind === null) return null;
   return rules.disputes[kind].includes(id as ExcuseId) ? (id as ExcuseId) : null;
+}
+
+/**
+ * Запись магазина, которую сняли по заявке, читается как исправленная:
+ * смена снова без замечания, тара засчитана. Событие остаётся в журнале
+ * с пометкой, поэтому лента может сказать, что запись исправлена.
+ */
+export function effective(event: CourierEvent, rules: RulesConfig): CourierEvent {
+  if (!isValidEvent(event) || excuseOf(event, rules) === null) return event;
+  if (event.type === 'shift_closed' && !event.clean) return { ...event, clean: true };
+  if (event.type === 'tare_returned' && !event.all) return { ...event, all: true };
+  return event;
 }
 
 const COMPLAINT_KINDS = ['damage', 'late', 'other'];
@@ -68,7 +83,7 @@ export function isValidEvent(event: unknown): event is CourierEvent {
     case 'slot_missed': return typeof e.warnedAhead === 'boolean' && (e.late === undefined || typeof e.late === 'boolean');
     case 'complaint': return typeof e.kind === 'string' && COMPLAINT_KINDS.includes(e.kind);
     case 'kudos': return typeof e.from === 'string' && typeof e.text === 'string';
-    case 'training': return typeof e.topic === 'string';
+    case 'training': return typeof e.topic === 'string' && (e.course === undefined || typeof e.course === 'boolean');
     case 'delivery': case 'slot_attended': case 'slot_handed': case 'incident':
     case 'mentored': case 'helped': case 'pdd_test': case 'client_thanks':
       return true;
@@ -136,7 +151,8 @@ export function markAll(events: CourierEvent[], rules: RulesConfig, ctx: Evaluat
   const tared = new Set<string>();
   events.forEach((e, i) => {
     if (!marks[i].counted) return;
-    const excuse = excuseOf(e, rules);
+    // Снятая запись магазина остаётся в счёте исправленной (см. effective)
+    const excuse = disputeKind(e, rules) === 'store' ? null : excuseOf(e, rules);
     if (excuse) { marks[i] = { counted: false, why: 'excused', excuse }; return; }
     // Инцидент ни на что не влияет: жалобы и низкие оценки этого дня снимаются без заявки
     const covered = (e.type === 'complaint' && e.kind !== 'late')
@@ -485,19 +501,19 @@ function accessOf(
     return {
       ...base, state: 'open', reason: 'spare', toRecover: 0, warning: null,
       title: 'Раннее планирование открыто',
-      sub: `${numbers} Действует запасной пропуск: один пропуск за ${weeks} планирование не останавливает.`,
+      sub: `${numbers} Действует запасной пропуск: один пропуск за ${weeks} паузу не включает. В проценте он считается.`,
     };
   }
 
   return {
     ...base, state: 'paused', reason: 'below', toRecover, warning: null,
     title: 'Раннее планирование на паузе',
-    sub: `${numbers} Выходы на следующую неделю откроются ${onDay(r.generalOpens.day)} в ${r.generalOpens.time}, как всем. Заказы и оплата не меняются.`,
+    sub: `${numbers} Выходы на следующую неделю откроются тебе ${onDay(r.generalOpens.day)} в ${r.generalOpens.time}, на сутки позже раннего срока. На заказы и ставку пауза не влияет.`,
   };
 }
 
 /**
- * Пауза планирования после причины «Заболел». Справку никто не просит,
+ * Пауза планирования после причины «Болею». Справку никто не просит,
  * поэтому от злоупотребления защищает пауза: несколько дней новые выходы
  * запланировать нельзя.
  */
@@ -516,7 +532,7 @@ function holdOf(events: CourierEvent[], marks: Mark[], today: string, rules: Rul
   const resumes = dayAfter(from, days);
   return {
     from, days, daysLeft, resumes,
-    text: `После причины «Заболел» планирование новых выходов приостановлено на ${count(days, 'день', 'дня', 'дней')}. Снова откроется ${onDay(resumes)}.`,
+    text: `После причины «Болею» новые выходы не планируются ${count(days, 'день', 'дня', 'дней')} со дня пропуска. Снова откроется ${onDay(resumes)}.`,
   };
 }
 
@@ -710,7 +726,7 @@ function voidReason(mark: Mark, rules: RulesConfig): string {
     }
     case 'incident': return 'Не учтено: инцидент в этот день';
     case 'worst': return 'Не учтено: худшая оценка недели';
-    case 'rest': return `Не учтено: отмена после ${count(rules.load.restAfterDays, 'рабочего дня', 'рабочих дней', 'рабочих дней')} подряд бесплатная`;
+    case 'rest': return `Не учтено: отмена после ${count(rules.load.restAfterDays, 'рабочего дня', 'рабочих дней', 'рабочих дней')} подряд без последствий`;
     default: return 'Не учтено';
   }
 }
@@ -728,7 +744,7 @@ function eventRows(
 
   // «Спасибо» клиента к оценке не привязано и баллов не даёт: оно остаётся в «Тёплых словах»
   if (e.type === 'client_thanks') {
-    return [{ at, kind: 'kudos', text: 'Клиент сказал спасибо', detail: 'Баллов не даёт. Остаётся в «Тёплых словах».', delta: 0, count: 1, icon: 'heart', index }];
+    return [{ at, kind: 'kudos', text: 'Клиент сказал спасибо', detail: 'Без баллов. Остаётся в «Тёплых словах».', delta: 0, count: 1, icon: 'heart', index }];
   }
 
   if (e.type === 'kudos') {
@@ -741,11 +757,16 @@ function eventRows(
     }
     const shift = tally.shifts.find((s) => s.at === at);
     const rule = shiftRule(at, shift?.remark === null, rules);
+    const fixed = isExcused(e) && e.clean;
+    const full = shiftRule(at, true, rules)?.add ?? 0;
+    const lower = `За эту смену ${count(rule?.add ?? 0, 'балл', 'балла', 'баллов')} вместо ${full}.`;
     const rows: Row[] = [{
       at, kind: 'points', text: rule?.label ?? 'Смена закрыта',
-      detail: shift?.remark === 'store' ? 'Замечание магазина при закрытии.'
-        : shift?.remark === 'complaint' ? 'За этот день есть учтённая жалоба.' : rule?.note,
+      detail: shift?.remark === 'store' ? `Замечание магазина при закрытии. ${lower}`
+        : shift?.remark === 'complaint' ? `За этот день есть учтённая жалоба. ${lower}`
+          : fixed ? 'Замечание магазина снято по заявке.' : rule?.note,
       delta: tally.gain[index], count: 1, icon: 'clock', index,
+      ...(disputeKind(e, rules) !== null ? { disputable: true } : {}),
     }];
     // Длинная смена: подсказка сразу под ней. Это правило работает только в сторону отдыха.
     const hours = shift?.hours ?? 0;
@@ -776,6 +797,7 @@ function eventRows(
 
   const gain = tally.gain[index];
   let detail = e.type === 'training' ? e.topic : rule.note;
+  if (e.type === 'tare_returned' && e.all && isExcused(e)) detail = 'Запись о таре исправлена по заявке.';
   if (rule.bucket && rule.add > 0) {
     if (!closedDays.has(at)) detail = 'Войдёт в балл после закрытия смены.';
     else if (gain < rule.add) detail = `За оценки не больше +${rules.score.ratingCap} за смену.`;
@@ -825,7 +847,7 @@ function milestones(at: string, prev: Core, next: Core, shown: Set<string>): Row
   if (prev.access.state !== next.access.state) {
     const paused = next.access.state === 'paused';
     row('access', next.access.title, paused
-      ? `Надёжность выходов ниже ${next.access.thresholdPct}%. Заказы и оплата не меняются.`
+      ? `Надёжность выходов ниже ${next.access.thresholdPct}%. На заказы и ставку пауза не влияет.`
       : `Надёжность выходов снова не ниже ${next.access.thresholdPct}%.`, paused ? 'locked' : 'lock');
   }
   if (next.access.hold && next.access.hold.from !== prev.access.hold?.from) {
@@ -837,8 +859,8 @@ function milestones(at: string, prev: Core, next: Core, shown: Set<string>): Row
   if (reason && !shown.has(`rest:${reason}`)) {
     shown.add(`rest:${reason}`);
     if (reason === 'days') {
-      row('rest', `${count(next.load.daysInRow, 'день', 'дня', 'дней')} подряд`,
-        'Пора отдохнуть. Завтрашний выход можно отменить бесплатно в любой момент.', 'moon');
+      row('rest', `${count(next.load.daysInRow, 'рабочий день', 'рабочих дня', 'рабочих дней')} подряд`,
+        'Пора отдохнуть. Выход, запланированный на завтра, можно отменить без последствий.', 'moon');
     } else {
       row('rest', `${fmtHours(next.load.hours)} за неделю`, 'Пора отдохнуть.', 'moon');
     }
@@ -951,7 +973,8 @@ function buildNudges(core: Core): Nudge[] {
  * Пересчитывает состояние курьера из журнала событий.
  * Чистая функция: одинаковый вход всегда даёт одинаковый выход.
  */
-export function evaluate(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateContext): Snapshot {
+export function evaluate(journal: CourierEvent[], rules: RulesConfig, ctx: EvaluateContext): Snapshot {
+  const events = journal.map((e) => effective(e, rules));
   const pass = evaluatePass(events, rules, ctx);
   const feed = buildFeed(events, rules, ctx, pass);
   const nudges = buildNudges(pass.core);

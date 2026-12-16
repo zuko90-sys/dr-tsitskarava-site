@@ -645,14 +645,14 @@ describe('нажатия в телефоне и вокруг него', () => {
     expect(audit('события после решений куратора')).toEqual([]);
   });
 
-  it('причина «Заболел» принимается сразу и ставит планирование на паузу: выход не выбрать', () => {
+  it('причина «Болею» принимается сразу и ставит планирование на паузу: выход не выбрать', () => {
     setScenario('dip');
     const miss = disputable(getState().events, scenarioById('dip').ctx).find((d) => d.kind === 'slot')!;
     contest(miss.index, 'health');
     setScreen('slots');
     const card = cardText('planning');
     expect(card).toContain('Планирование новых выходов приостановлено');
-    expect(card).toContain('После причины «Заболел» пауза 3 дня. Снова откроется в пятницу.');
+    expect(card).toContain('После причины «Болею» пауза 3 дня. Снова откроется в пятницу.');
     expect($$('[data-card="next-week"] button')).toHaveLength(0);
     expect($$('[data-card="next-week"] .slot__pill').map((x) => plain(x.textContent))).toEqual(['Пауза', 'Пауза', 'Пауза', 'Занят', 'Пауза']);
     openSheet('appeal');

@@ -17,7 +17,7 @@
  */
 export type ExcuseId =
   | 'packing' | 'customer' | 'company' | 'health' | 'store_delay'
-  | 'app_failure' | 'incident' | 'weather' | 'other';
+  | 'app_failure' | 'incident' | 'weather' | 'store_error' | 'other';
 
 /** За что клиент похвалил. Скорости в списке нет и не будет. */
 export type ComplimentId = 'polite' | 'careful' | 'helpful' | 'tare';
@@ -25,10 +25,10 @@ export type ComplimentId = 'polite' | 'careful' | 'helpful' | 'tare';
 /** Всё, что система уже умеет записывать по ходу смены. */
 export type CourierEvent =
   /** Смена закрыта. clean: false означает замечание магазина при закрытии. */
-  | { type: 'shift_closed'; at: string; clean: boolean; hours?: number }
+  | { type: 'shift_closed'; at: string; clean: boolean; hours?: number; excused?: ExcuseId }
   | { type: 'delivery'; at: string }
   | { type: 'rating'; at: string; stars: 1 | 2 | 3 | 4 | 5; compliment?: ComplimentId; excused?: ExcuseId }
-  | { type: 'tare_returned'; at: string; all: boolean }
+  | { type: 'tare_returned'; at: string; all: boolean; excused?: ExcuseId }
   /** Курьер вышел на запланированный выход. */
   | { type: 'slot_attended'; at: string }
   /**
@@ -51,7 +51,8 @@ export type CourierEvent =
   /** Сдан тест по правилам движения: допуск к заказам. */
   | { type: 'pdd_test'; at: string }
   /** Пройден короткий урок. */
-  | { type: 'training'; at: string; topic: string };
+  /** Урок пройден. course: короткий урок «Школы курьера»; без него это урок первых смен. */
+  | { type: 'training'; at: string; topic: string; course?: boolean };
 
 export type EventType = CourierEvent['type'];
 
@@ -169,7 +170,7 @@ export interface ReliabilityRule {
   earlyOpens: { day: string; time: string };
   /** Когда открываются общие выходы. */
   generalOpens: { day: string; time: string };
-  /** На сколько дней приостановлено планирование новых выходов после причины «Заболел». */
+  /** На сколько дней приостановлено планирование новых выходов после причины «Болею». */
   sickHoldDays: number;
   /** С какой смены новичок видит предупреждение о надёжности. */
   rookieWarnFrom: number;
@@ -187,8 +188,11 @@ export interface LeagueRule {
   cohort: number[];
 }
 
-/** Что курьер оспаривает: жалобу на повреждение, другое событие заказа или пропуск выхода. */
-export type DisputeKind = 'damage' | 'order' | 'slot';
+/**
+ * Что курьер оспаривает: жалобу на повреждение, другое событие заказа, пропуск выхода
+ * или запись магазина (замечание при закрытии смены, тара сдана не вся).
+ */
+export type DisputeKind = 'damage' | 'order' | 'slot' | 'store';
 
 export interface ExcuseRule {
   id: ExcuseId;
@@ -329,7 +333,7 @@ export interface AccessState {
   toRecover: number;
   /** Запасной пропуск: сколько всего, сколько осталось и строка для экрана. */
   spare: { total: number; left: number; text: string };
-  /** Пауза планирования новых выходов после причины «Заболел». null — паузы нет. */
+  /** Пауза планирования новых выходов после причины «Болею». null — паузы нет. */
   hold: { from: string; days: number; daysLeft: number; resumes: string; text: string } | null;
   /** Предупреждение новичку перед концом первых смен. null — предупреждать не о чем. */
   warning: string | null;

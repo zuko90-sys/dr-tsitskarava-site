@@ -49,6 +49,9 @@ const NO_EFFECT = 'На выходы, заказы и оплату';
 export const CATEGORY_NAME: Record<Category, string> = {
   self: 'Самозанятый', partner: 'От партнёра', staff: 'Штатный',
 };
+const COURIER_KIND: Record<Category, string> = {
+  self: 'Самозанятый курьер', partner: 'Курьер от партнёра', staff: 'Штатный курьер',
+};
 const RULES_FOR: Record<Category, string> = {
   self: 'самозанятых курьеров', partner: 'курьеров от партнёра', staff: 'штатных курьеров',
 };
@@ -128,7 +131,7 @@ export function profileHead(o: { name: string; initial: string; sub: string; cat
     + `<span class="who__av" aria-hidden="true">${esc(o.initial)}</span>`
     + `<div><h3 class="who__n">${esc(o.name)}</h3>`
     + `<p class="who__s">${esc(o.sub)}</p>`
-    + `<p class="who__s">${esc(CATEGORY_NAME[o.category])} курьер</p></div>`
+    + `<p class="who__s">${esc(COURIER_KIND[o.category])}</p></div>`
     + '</section>';
 }
 
@@ -247,7 +250,7 @@ export function load(l: LoadState, offer: ExitView | null): string {
     advice.push(`${cap(count(l.daysInRow, 'рабочий день', 'рабочих дня', 'рабочих дней'))} подряд. Пора отдохнуть.`);
     if (offer) {
       const which = offer.when === 'today' ? 'сегодняшний' : offer.when === 'tomorrow' ? 'завтрашний' : 'следующий';
-      advice.push(`${cap(which)} выход можно отменить бесплатно в любой момент.`);
+      advice.push(`${cap(which)} выход можно отменить без последствий в любой момент.`);
       action = `<button class="btn btn--warn" type="button" data-rest>${icon('moon', 2)}Отменить ${which} выход</button>`;
     }
   } else if (l.restReason === 'hours') {
@@ -297,10 +300,10 @@ export function incident(view: IncidentView, lifted: string[]): string {
     + '</section>';
 }
 
-/** Что подтянуть: только то, что можно оспорить. Заявки, которые ждут куратора, показаны здесь же. */
+/** На что обратить внимание: только то, что можно оспорить. Заявки, которые ждут куратора, показаны здесь же. */
 export function fixes(items: { title: string; text: string }[], pending: { label: string; at: string }[]): string {
   if (items.length === 0) return '';
-  return '<section class="card card--warn" data-card="fixes"><p class="card__label">Что подтянуть</p>'
+  return '<section class="card card--warn" data-card="fixes"><p class="card__label">На что обратить внимание</p>'
     + `<h3 class="card__title">${count(items.length, 'пункт', 'пункта', 'пунктов')}</h3>`
     + '<div class="fix">'
     + items.map((f, i) => `<div class="fix__i"><span class="fix__n num">${i + 1}</span>`
@@ -320,7 +323,7 @@ export function appealEntry(open: number, pending: number): string {
   return rowLink({
     attrs: 'data-sheet-open="appeal"', icon: 'shield', id: 'appeal-entry', tone: open > 0 ? 'warn' : undefined,
     title: 'Не по моей вине',
-    sub: parts.length > 0 ? full(parts.join('. ')) : 'Жалоба, оценка или пропуск записаны не по твоей вине? Укажи причину.',
+    sub: parts.length > 0 ? full(parts.join('. ')) : 'Жалоба, оценка, замечание или пропуск записаны не по твоей вине? Укажи причину.',
   });
 }
 
@@ -416,7 +419,9 @@ export function level(l: LevelState): string {
 }
 
 /** Все уровни по порядку и что даёт каждый. */
-export function levelPerks(currentId: string): string {
+export function levelPerks(currentId: string, category: Category): string {
+  // Курьеру партнёра награды и роли назначает его компания: заказчик их не обещает
+  const partner = category === 'partner';
   const now = RULES.levels.findIndex((l) => l.id === currentId);
   return '<section class="card" data-card="level-perks"><h3 class="card__label">Что даёт уровень</h3><ul class="levels">'
     + RULES.levels.map((l, i) => {
@@ -424,11 +429,11 @@ export function levelPerks(currentId: string): string {
       const pip = state === 'done' ? icon('check', 3.5) : state === 'now' ? '<i></i>' : '';
       return `<li class="level ${state}"><span class="level__pip">${pip}</span>`
         + `<span class="level__body"><span class="level__n">${esc(l.name)}${state === 'now' ? ' <em>сейчас</em>' : ''}</span>`
-        + `<span class="level__p">${esc(l.perk ?? 'Первые смены: раннее планирование без условий, сравнения с другими нет.')}</span></span>`
+        + `<span class="level__p">${esc(partner ? (i === 0 ? 'Первые смены: сравнения с другими нет.' : 'Награды уровня определяет твоя компания.') : l.perk ?? 'Первые смены: раннее планирование без условий, сравнения с другими нет.')}</span></span>`
         + `<span class="level__meta num">${esc(levelFrom(l.from, i === 0))}</span></li>`;
     }).join('')
     + '</ul>'
-    + `<p class="card__note">${esc(RULES.levelPerksNote)}</p>`
+    + `<p class="card__note">${esc(partner ? 'На выходы, заказы и оплату уровень не влияет.' : RULES.levelPerksNote)}</p>`
     + '<p class="card__note">Уровень считается по всем закрытым сменам. Пропуск, жалоба и инцидент его не понижают.</p>'
     + '</section>';
 }
@@ -565,7 +570,7 @@ const orderNo = (index: number): string => `заказ № ${ORDER_BASE + index}
 
 /** К чему относится спорное событие: выход этого дня или заказ с номером. */
 const refOf = (d: Disputable): string =>
-  (d.kind === 'slot' ? `${dayName(d.at)}, выход` : `${dayName(d.at)}, ${orderNo(d.index)}`);
+  (d.kind === 'slot' ? `${dayName(d.at)}, выход` : d.kind === 'store' ? `${dayName(d.at)}, смена` : `${dayName(d.at)}, ${orderNo(d.index)}`);
 
 /** Выделение строки. Раннее планирование бывает и хорошей новостью, и предупреждением. */
 function kindClass(e: FeedEntry): string {
@@ -610,8 +615,9 @@ export function feed(o: {
 
     let value = '';
     if (e.kind === 'points') {
-      // Баллы только прибавляются: у строки либо вклад, либо ноль
-      value = `<span class="feed__d${e.delta > 0 ? '' : ' feed__d--zero'} num">${plus(e.delta)}</span>`;
+      // Отрицательных баллов нет: у строки либо вклад, либо пометка «без баллов»
+      value = e.delta > 0 ? `<span class="feed__d num">${plus(e.delta)}</span>`
+        : '<span class="feed__d feed__d--zero">без баллов</span>';
     }
 
     let action = '';
@@ -624,7 +630,7 @@ export function feed(o: {
         action = `<button class="feed__btn" type="button" data-dispute="${dispute.index}">Не по моей вине</button>`;
       }
     }
-    const ref = dispute && dispute.kind !== 'slot' ? `<span class="feed__sub num">${esc(cap(orderNo(dispute.index)))}</span>` : '';
+    const ref = dispute && dispute.kind !== 'slot' && dispute.kind !== 'store' ? `<span class="feed__sub num">${esc(cap(orderNo(dispute.index)))}</span>` : '';
     const title = `${esc(e.text)}${e.count > 1 ? ` <em>× ${e.count}</em>` : ''}`;
 
     return `<li class="feed__i${kindClass(e)}${o.isNew(e) ? ' feed__i--new' : ''}">`
@@ -653,7 +659,7 @@ const EXIT_STATE: Record<ExitStatus, string> = {
   confirmed: 'Подтверждён',
   handing: 'Передаётся коллеге',
   handed: 'Взял коллега',
-  cancelled: 'Отменён бесплатно',
+  cancelled: 'Отменён вовремя',
   late: 'Отменён позже срока',
   attended: 'Отработан',
   missed: 'Пропущен',
@@ -665,15 +671,18 @@ const exitWhen = (e: ExitView): string =>
 
 /** Чем обернётся отмена сейчас: фразы из срока и правил. */
 function cancelLines(e: ExitView): string[] {
-  if (e.cancel === 'free' && e.deadline) return [`Бесплатно отменить можно ${onDay(e.deadline.day)} до ${e.deadline.time}.`];
-  if (e.cancel === 'rest') return [`После ${REST_DAYS} подряд отмена бесплатная.`];
-  if (e.cancel === 'late') return ['Срок бесплатной отмены прошёл.', `Отмена сейчас считается как ${LATE_WEIGHT}.`];
+  if (e.cancel === 'free' && e.deadline) return [`Отменить без последствий можно ${onDay(e.deadline.day)} до ${e.deadline.time}.`];
+  if (e.cancel === 'rest') return [`После ${REST_DAYS} подряд отмена на надёжность не влияет.`];
+  if (e.cancel === 'late') return [
+      e.deadline ? `Отменить без последствий можно было ${onDay(e.deadline.day)} до ${e.deadline.time}.` : 'Срок отмены без последствий прошёл.',
+      `Отмена сейчас снизит надёжность как ${LATE_WEIGHT}.`,
+    ];
   return [];
 }
 
 /**
  * Состояние раннего планирования одной карточкой: открыто или на паузе,
- * запасной пропуск, пауза после причины «Заболел» и путь назад.
+ * запасной пропуск, пауза после причины «Болею» и путь назад.
  */
 export function planning(a: AccessState, rookie: boolean): string {
   const paused = a.state === 'paused';
@@ -681,7 +690,7 @@ export function planning(a: AccessState, rookie: boolean): string {
   const sub = a.reason === 'newcomer' ? a.sub
     : a.reason === 'reliable' ? `Ранние выходы открываются тебе ${onDay(R.earlyOpens.day)} в ${R.earlyOpens.time}.`
       : a.reason === 'spare' ? `${numbers} Действует запасной пропуск.`
-        : `${numbers} Заказы и оплата не меняются.`;
+        : `${numbers} Выходы откроются тебе ${onDay(R.generalOpens.day)} в ${R.generalOpens.time}, на сутки позже раннего срока. На заказы и ставку пауза не влияет.`;
   const lines: string[] = [];
   if (paused) lines.push(`Вернётся через ${count(a.toRecover, 'выход', 'выхода', 'выходов')} без пропуска.`);
   if (!rookie && a.spare.text) lines.push(`${a.spare.text}.`);
@@ -689,13 +698,13 @@ export function planning(a: AccessState, rookie: boolean): string {
   const appeal = paused ? `<button class="more" type="button" data-sheet-open="appeal">${icon('shield', 2)}Не по моей вине</button>` : '';
   const bold = (items: string[]): string => items.map((t) => `<p class="unlock__s unlock__s--b">${esc(t)}</p>`).join('');
 
-  // Пауза после причины «Заболел» важнее остального: пока она идёт, новые выходы не запланировать
+  // Пауза после причины «Болею» важнее остального: пока она идёт, новые выходы не запланировать
   if (a.hold) {
     const days = count(a.hold.days, 'день', 'дня', 'дней');
     return '<section class="unlock unlock--warn" data-card="planning">'
       + `<span class="unlock__ic">${icon('moon', 2)}</span>`
       + '<div class="unlock__body"><h3 class="unlock__t">Планирование новых выходов приостановлено</h3>'
-      + `<p class="unlock__s">После причины «Заболел» пауза ${esc(days)}. Снова откроется ${esc(onDay(a.hold.resumes))}. Запланированные выходы остаются за тобой.</p>`
+      + `<p class="unlock__s">После причины «Болею» новые выходы не планируются ${esc(days)} со дня пропуска: это время на восстановление. Снова откроется ${esc(onDay(a.hold.resumes))}. Запланированные выходы остаются за тобой.</p>`
       + bold([paused ? `${a.title}. ${numbers}` : `${a.title}.`, ...lines])
       + appeal
       + '</div></section>';
@@ -786,7 +795,7 @@ export function nextWeek(rows: SlotView[]): string {
   return '<section class="card card--flat" data-card="next-week"><h3 class="card__label">Следующая неделя</h3><ul class="slots">'
     + rows.map((r) => {
       const control = r.state === 'taken'
-        ? '<span class="slot__pill slot__pill--muted">Занят</span>'
+        ? '<span class="slot__pill slot__pill--muted">Выход взят</span>'
         : r.state === 'later'
           ? `<span class="slot__pill slot__pill--muted num">${r.opens ? `с ${esc(r.opens.day.toLowerCase())} ${esc(r.opens.time)}` : 'позже'}</span>`
           : r.state === 'hold'
@@ -806,7 +815,8 @@ export function nextWeek(rows: SlotView[]): string {
 /** Три строки надёжности и вход в шторку «Как считается». */
 export function reliability(a: AccessState, category: Category): string {
   const self = category === 'self';
-  const pct = a.pct === null ? '—' : self ? `${a.pct}%, нужно ${a.thresholdPct}%` : `${a.pct}%`;
+  const rookie = a.reason === 'newcomer';
+  const pct = a.pct === null ? '—' : self && !rookie ? `${a.pct}%, нужно ${a.thresholdPct}%` : `${a.pct}%`;
   return '<section class="card" data-card="reliability">'
     + '<div class="card__head"><h3 class="card__label">Надёжность выходов</h3>'
     + `<button class="more" type="button" data-sheet-open="reliability">Как считается${icon('next', 2.2)}</button></div>`
@@ -816,6 +826,7 @@ export function reliability(a: AccessState, category: Category): string {
       { k: 'Надёжность', v: pct, mood: !self || a.pct === null ? undefined : a.state === 'paused' ? 'warn' : 'good' },
     ])
     + (self ? '' : `<p class="card__note">Справочно. ${NO_EFFECT} не влияет.</p>`)
+    + (self && rookie ? `<p class="card__note">Порог ${a.thresholdPct}% начнёт действовать с ${(RULES.levels[1]?.from ?? 0) + 1}-й смены.</p>` : '')
     + '</section>';
 }
 
@@ -829,7 +840,7 @@ function sheet(title: string, body: string, kind: string): string {
     + `<h2 class="sheet__title" id="sheet-title">${esc(title)}</h2>`
     + `<button class="sheet__x" type="button" data-sheet-close aria-label="Закрыть">${icon('x', 2.2)}</button>`
     + '</div>'
-    + `<div class="sheet__body">${body}</div>`
+    + `<div class="sheet__body" tabindex="0" role="region" aria-labelledby="sheet-title">${body}</div>`
     + '</section>';
 }
 
@@ -856,6 +867,18 @@ export function bucketMax(bucket: BucketId): number {
 }
 
 export const bucketName = (bucket: BucketId): string => BUCKET_NAME[bucket];
+
+/** Чем подтверждается причина. У курьера партнёра и штатного планирования нет, поэтому о паузе им не говорят. */
+function proofOf(id: ExcuseId, category: Category): string {
+  if (id === 'health' && category !== 'self') return 'справка не нужна';
+  return excuseRule(id)?.proof ?? '';
+}
+
+/** Баллы за смену без замечаний и с замечанием: из таблицы правил. */
+const shiftAdd = (clean: boolean): number =>
+  RULES.points.find((p) => p.on === 'shift_closed' && p.match?.clean === clean)?.add ?? 0;
+const SHIFT_CLEAN = shiftAdd(true);
+const SHIFT_NOTED = shiftAdd(false);
 
 /** Кто подтверждает причину: подпись в правилах. */
 const CHECK_NAME = { system: 'система', curator: 'куратор', none: 'сразу' } as const;
@@ -887,6 +910,7 @@ export function rulesSheet(category: Category): string {
     damage: 'жалоба на повреждение',
     order: `другая жалоба, оценка 1–${RULES.ratings.disputableUpTo}`,
     slot: 'пропущенный выход, поздняя отмена',
+    store: 'замечание магазина, тара сдана не вся',
   };
   const fits = (id: ExcuseId): string => {
     const own = kinds.filter((k) => RULES.disputes[k].includes(id));
@@ -897,18 +921,23 @@ export function rulesSheet(category: Category): string {
 
   const body = `<p class="sheet__for">Правила для: <b>${esc(RULES_FOR[category])}</b></p>`
     + `<p class="sheet__lead">О любом изменении правил сообщаем не позже чем за ${days(RULES.noticeDays)} до начала.</p>`
+    + '<p class="sheet__for">Сроки, подарки и пороги в этих правилах показаны как пример. Их утверждает компания.</p>'
 
     + rulesBlock('Балл смены', points
       + text(`Одна закрытая смена даёт до ${RULES.score.max} баллов. Балл смены равен среднему за закрытые смены недели.`)
       + text('Смена считается с замечанием, если магазин оставил замечание при закрытии. Или если за этот день есть учтённая жалоба. Жалоба на опоздание не учитывается.')
-      + text(`Худшая оценка недели ниже ${RULES.ratings.dropWorstBelow} не учитывается. Баллы только прибавляются.`)
+      + text('Замечание оставляет куратор при закрытии смены и пишет причину. Ты видишь её в «Событиях» и можешь оспорить.')
+      + text(`Отрицательных баллов и удержаний из оплаты нет. Учтённая жалоба или замечание уменьшают балл смены: ${SHIFT_NOTED} вместо ${SHIFT_CLEAN}. Их можно оспорить.`)
+      + text(`Худшая оценка недели ниже ${RULES.ratings.dropWorstBelow} в среднюю оценку недели не входит.`)
       + text('Без баллов: выход, помощь коллеге, смена с новичком, «спасибо», урок, тест по ПДД.')
       + text('Выходы идут в надёжность, остальное идёт в знаки и в «Тёплые слова».'))
 
     + rulesBlock('Уровни', RULES.levels.map((l, i) => rule(l.name, levelFrom(l.from, i === 0))).join('')
-      + RULES.levels.filter((l) => l.perk).map((l) => `<div class="rules__change"><span class="rules__date">${esc(l.name)}</span>`
-        + `<span>${esc(l.perk ?? '')}</span></div>`).join('')
-      + text(RULES.levelPerksNote)
+      + (category === 'partner'
+        ? text('Награды уровня определяет твоя компания. На выходы, заказы и оплату уровень не влияет.')
+        : RULES.levels.filter((l) => l.perk).map((l) => `<div class="rules__change"><span class="rules__date">${esc(l.name)}</span>`
+          + `<span>${esc(l.perk ?? '')}</span></div>`).join('')
+          + text(RULES.levelPerksNote))
       + text(`Уровень считается по всем закрытым сменам. Первые ${first} идёт уровень «${RULES.levels[0].name}». Пропуск, жалоба и инцидент уровень не понижают.`))
 
     + rulesBlock('Знаки', RULES.badges.map((b) => `<div class="rules__change"><span class="rules__date">${esc(b.name)}</span>`
@@ -920,12 +949,12 @@ export function rulesSheet(category: Category): string {
 
     + rulesBlock('Надёжность выходов и отмены', text(`Надёжность выходов показывает долю отработанных выходов от запланированных за ${WINDOW}.`)
       + rule('Выход отработан', 'идёт в плюс')
-      + rule('Бесплатная отмена', 'не учитывается')
+      + rule(`Отмена ${FREE_CANCEL}`, 'не учитывается')
       + rule('Поздняя отмена', LATE_WEIGHT)
       + rule('Пропущенный выход', 'пропуск')
       + rule('Выход взял коллега', 'не учитывается')
-      + text(`Отмена бесплатная, если сделана ${FREE_CANCEL}. Позже срока это поздняя отмена.`)
-      + (RULES.load.freeCancelAfterRest ? text(`После ${REST_DAYS} подряд отмена следующего выхода бесплатная в любой момент.`) : '')
+      + text(`Отмена ${FREE_CANCEL} на надёжность не влияет. Позже срока это поздняя отмена.`)
+      + (RULES.load.freeCancelAfterRest ? text(`После ${REST_DAYS} подряд следующий выход можно отменить без последствий в любой момент.`) : '')
       + text('Процент округляется вниз. Оценки, жалобы и балл смены в надёжность не входят.')
       + (self ? '' : text(`Для этой категории надёжность показана справочно. ${NO_EFFECT} не влияет.`)))
 
@@ -937,9 +966,10 @@ export function rulesSheet(category: Category): string {
         + rule('Доля ранних выходов', `${R.earlySharePct}%`)
         + rule(`Первые ${first}`, 'открыто без условий')
         + rule('Приложение предупредит новичка о надёжности', `с ${R.rookieWarnFrom}-й смены`)
-        + rule('Пауза планирования после причины «Заболел»', days(R.sickHoldDays))
-        + text('Запасной пропуск раннее планирование не останавливает. Порог одинаковый для всех.')
-        + text('Пауза временная. Старые пропуски выходят из расчёта. На заказы и оплату пауза не влияет.'))
+        + rule('Пауза планирования после причины «Болею»', `${days(R.sickHoldDays)} со дня пропуска`)
+        + text(`Один пропуск за ${WINDOW} не ставит раннее планирование на паузу, даже если надёжность ниже ${R.thresholdPct}%. В проценте он считается.`)
+        + text(`Порог одинаковый для всех. ${100 - R.earlySharePct}% выходов открываются всем одновременно. Незанятые ранние выходы тоже остаются доступны.`)
+        + text('Пауза временная. Старые пропуски выходят из расчёта. На заказы и ставку пауза не влияет.'))
       : rulesBlock('Планирование выходов', text(category === 'partner'
         ? 'Выходы тебе назначает твоя компания. Раннего планирования нет.'
         : 'График задаёт трудовой договор. Раннего планирования нет.')))
@@ -956,11 +986,16 @@ export function rulesSheet(category: Category): string {
       + text('«Система» сверяет причину со своими данными за этот день. Если данных нет, заявку смотрит куратор.')
       + text(`${APPEAL_TERM} Пока ответа нет, событие учитывается как раньше.`)
       + text('Куратор может отказать только с письменной причиной. Можно не согласиться: напиши на Горячую линию.')
+      + text('Замечание магазина и запись о таре тоже можно оспорить. Такую заявку всегда разбирает куратор.')
       + text(`Жалобы и оценки ниже ${RULES.ratings.lowBelow} за день инцидента не учитываются без заявки.`)
       + (category === 'partner' ? text('Решения о сменах и оплате принимает твоя компания.') : ''))
 
     + rulesBlock('Цель магазина', rule('Заказов без замечаний за неделю, не меньше', `${RULES.team.targetPct}%`)
-      + text(`Заказы первых ${count(RULES.levels[1]?.from ?? 0, 'смены', 'смен', 'смен')} в цель не входят. Число заказов не считается.`))
+      + text(`Заказы первых ${count(RULES.levels[1]?.from ?? 0, 'смены', 'смен', 'смен')} в цель не входят. Сколько заказов привёз каждый, не считается.`))
+
+    + rulesBlock('Что мы записываем', text('Выходы, закрытые смены, оценки и жалобы клиентов, записи о таре, заявки «Не по моей вине».')
+      + text('Скорость и маршрут в раздел не входят.')
+      + text('Пример; состав записей и срок хранения утверждает компания.'))
 
     + (self
       ? rulesBlock('Лига, по желанию', rule('Кто включает и выключает', 'только ты')
@@ -970,12 +1005,12 @@ export function rulesSheet(category: Category): string {
       : rulesBlock('Лига', text('Для этой категории лиги нет.')))
 
     + rulesBlock('Чего в правилах нет', '<ul class="rules__none">'
-      + ['Скорости доставки, времени в пути и числа заказов.',
-        'Отрицательных баллов: баллы только прибавляются.',
+      + ['Скорости доставки, времени в пути, числа заказов за смену и за неделю.',
+        'Отрицательных баллов и удержаний из оплаты.',
         'Знаков и серий, которые обнуляются.',
         `Влияния балла, уровня, знаков и лиги на выходы, заказы и оплату.`,
         'Последствий за инцидент.',
-        'Решений о блокировке без человека.'].map((t) => `<li>${esc(t)}</li>`).join('')
+        'Решений об ограничении доступа без человека.'].map((t) => `<li>${esc(t)}</li>`).join('')
       + '</ul>', 'rules-none')
 
     + rulesBlock(RULES.changesLabel, versions.map((v) => `<p class="rules__sub">Версия ${esc(v)} · объявлено за ${days(RULES.noticeDays)} до начала</p>`
@@ -1006,8 +1041,9 @@ export function reliabilitySheet(a: AccessState, category: Category, rookieShift
         + rule('Ранние выходы открываются', `${onDay(R.earlyOpens.day)} в ${R.earlyOpens.time}`)
         + rule('Остальные выходы открываются всем', `${onDay(R.generalOpens.day)} в ${R.generalOpens.time}`)
         + rule(`Первые ${count(rookieShifts, 'смена', 'смены', 'смен')}`, 'открыто без условий')
+        + text(`Один пропуск за ${WINDOW} паузу не включает, даже если надёжность ниже ${a.thresholdPct}%. В проценте он считается.`)
         + text('Порог одинаковый для всех. Пауза временная. Старые пропуски выходят из расчёта.')
-        + text('На заказы и оплату пауза не влияет.'))
+        + text('На заказы и ставку пауза не влияет.'))
       : rulesBlock('Для твоей категории', text(`Надёжность показана справочно. ${NO_EFFECT} не влияет.`)))
     + rulesBlock('Когда пропуск не считается', text(`${excusesFor('slot').filter((x) => x.id !== 'other').map((x) => x.label).join('. ')}.`)
       + text('Причину можно указать в «Не по моей вине».')
@@ -1017,7 +1053,7 @@ export function reliabilitySheet(a: AccessState, category: Category, rookieShift
 
 /**
  * Шторка «Не по моей вине». Заявка сама ничего не меняет: меняет решение.
- * Причину «Заболел» приложение принимает сразу. Причину, которую подтверждает
+ * Причину «Болею» приложение принимает сразу. Причину, которую подтверждает
  * система, она сверяет со своими данными за этот день, а без совпадения
  * передаёт заявку куратору. Куратор может согласиться или отказать с письменной причиной.
  */
@@ -1029,7 +1065,7 @@ export function appealSheet(o: {
     `<span class="dispute__state${cls}">${icon(ic, 2)}${esc(t)}</span>`;
 
   const rows = o.items.length === 0
-    ? `<p class="card__note">На этой неделе нет жалоб, оценок 1–${RULES.ratings.disputableUpTo} и пропусков.</p>`
+    ? `<p class="card__note">На этой неделе нет жалоб, оценок 1–${RULES.ratings.disputableUpTo}, замечаний магазина и пропусков.</p>`
     : o.items.map((d) => {
       const filed = o.appeals.find((a) => a.index === d.index);
       const head = `<span class="dispute__body"><span class="dispute__t">${esc(d.label)}</span>`
@@ -1051,7 +1087,7 @@ export function appealSheet(o: {
             + `<span class="dispute__why">${esc(label)}. Куратор подтвердил: не по твоей вине. Событие не учитывается.</span>${said}</div>`;
         }
         const why = filed?.by === 'rule'
-          ? `${label}: ${excuseRule(d.excused)?.proof ?? ''}.`
+          ? `${label}: ${proofOf(d.excused, o.category)}.`
           : d.excused === 'incident' ? 'Инцидент в этот день. Снято без заявки.' : `${label}.`;
         return `<div class="dispute dispute--done"${at}>${head}${state(' dispute__state--ok', 'shield', 'Не учтено')}`
           + `<span class="dispute__why">${esc(why)}</span>${said}</div>`;
@@ -1083,7 +1119,7 @@ export function appealSheet(o: {
               + `<button class="btn btn--ok" type="button" data-reason="other" data-index="${d.index}">Отправить куратору</button></div>`
             : `<button class="reason" type="button" data-reason="${x.id}" data-index="${d.index}">`
               + `<span class="reason__t">${esc(x.label)}</span>`
-              + `<span class="reason__p">${esc(cap(x.check === 'system' ? `проверит система ${x.proof}` : x.proof))}</span></button>`)).join('')
+              + `<span class="reason__p">${esc(cap(x.check === 'system' ? `проверит система ${x.proof}` : proofOf(x.id, o.category)))}</span></button>`)).join('')
           + '</div>'
           + `<button class="btn" type="button" data-pick="${d.index}">Свернуть</button>`
           + '</div>';
@@ -1096,9 +1132,10 @@ export function appealSheet(o: {
 
   const body = '<p class="sheet__lead">Выбери событие и причину. Часть причин система сверяет со своими данными и подтверждает сразу. '
     + `Остальные смотрит куратор. ${esc(APPEAL_TERM)} Пока ответа нет, событие учитывается как раньше.</p>`
+    + '<p class="sheet__for">Ответ не устроил? Напиши на Горячую линию.</p>'
     + (o.category === 'partner' ? '<p class="sheet__for">Решения о сменах и оплате принимает твоя компания.</p>' : '')
     + `<div class="sheet__list">${rows}</div>`
-    + note('Событие остаётся в «Событиях» с причиной, но больше не учитывается. Балл смены, знаки и надёжность пересчитываются сами.');
+    + note('Событие остаётся в «Событиях» с причиной, но больше не учитывается. Запись магазина считается исправленной. Балл смены, знаки и надёжность пересчитываются сами.');
   return sheet('Не по моей вине', body, 'appeal');
 }
 
@@ -1126,7 +1163,7 @@ export function askSheet(o: { ask: Ask; exit: ExitView | null; slot: SlotView | 
       ? `<button class="btn" type="button" data-exit-hand="${esc(o.exit.at)}">Передать коллеге</button>` : '';
     return sheet('Отменить выход?', what(o.exit)
       + (o.exit ? cancelLines(o.exit).map(text).join('') : '')
-      + (late ? text('Передать выход коллеге можно без пропуска.') : text('В надёжности выходов такая отмена не учитывается.'))
+      + (late ? text('Передать выход коллеге можно без потерь.') : text('В надёжности выходов такая отмена не учитывается.'))
       + actions('Отменить выход', hand, late ? 'warn' : 'ok'), 'ask');
   }
   const s = o.slot;
