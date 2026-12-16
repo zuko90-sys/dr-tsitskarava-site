@@ -70,7 +70,7 @@ export function isValidEvent(event: unknown): event is CourierEvent {
     case 'kudos': return typeof e.from === 'string' && typeof e.text === 'string';
     case 'training': return typeof e.topic === 'string';
     case 'delivery': case 'slot_attended': case 'slot_handed': case 'incident':
-    case 'mentored': case 'helped': case 'pdd_test':
+    case 'mentored': case 'helped': case 'pdd_test': case 'client_thanks':
       return true;
     default: return false;
   }
@@ -604,10 +604,12 @@ function praiseOf(events: CourierEvent[], marks: Mark[], rules: RulesConfig): Pr
     if (!marks[i].counted) return;
     if (e.type === 'rating' && e.compliment) inc(e.compliment);
     if (e.type === 'kudos') inc('kudos');
+    if (e.type === 'client_thanks') inc('client_thanks');
   });
   return [
     ...rules.compliments.map((c) => ({ id: c.id as string, label: c.label, count: counts.get(c.id) ?? 0 })),
     { id: 'kudos', label: 'Спасибо от коллег', count: counts.get('kudos') ?? 0 },
+    { id: 'client_thanks', label: 'Спасибо от клиентов', count: counts.get('client_thanks') ?? 0 },
   ]
     .filter((p) => p.count > 0)
     .sort((a, b) => b.count - a.count);
@@ -695,6 +697,9 @@ function evaluatePass(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateC
 
 const BUCKET_ICON: Record<BucketId, string> = { ratings: 'star', shifts: 'clock', tare: 'bag' };
 
+/** Строка ленты до того, как лента узнала, от какого события она зависит. */
+type Row = Omit<FeedEntry, 'upTo'>;
+
 /** Почему событие не учтено: строка для ленты. */
 function voidReason(mark: Mark, rules: RulesConfig): string {
   switch (mark.why) {
@@ -716,9 +721,14 @@ function voidReason(mark: Mark, rules: RulesConfig): string {
  */
 function eventRows(
   e: CourierEvent, index: number, mark: Mark, tally: Tally, closedDays: Set<string>, rules: RulesConfig,
-): FeedEntry[] {
+): Row[] {
   if (mark.why === 'invalid') return [];
   const at = e.at;
+
+  // «Спасибо» клиента к оценке не привязано и баллов не даёт: оно остаётся в «Тёплых словах»
+  if (e.type === 'client_thanks') {
+    return [{ at, kind: 'kudos', text: 'Клиент сказал спасибо', detail: 'Баллов не даёт. Остаётся в «Тёплых словах».', delta: 0, count: 1, icon: 'heart', index }];
+  }
 
   if (e.type === 'kudos') {
     return [{ at, kind: 'kudos', text: `${e.from} говорит спасибо`, detail: `«${e.text}»`, delta: 0, count: 1, icon: 'heart', index }];
@@ -730,7 +740,7 @@ function eventRows(
     }
     const shift = tally.shifts.find((s) => s.at === at);
     const rule = shiftRule(at, shift?.remark === null, rules);
-    const rows: FeedEntry[] = [{
+    const rows: Row[] = [{
       at, kind: 'points', text: rule?.label ?? 'Смена закрыта',
       detail: shift?.remark === 'store' ? 'Замечание магазина при закрытии.'
         : shift?.remark === 'complaint' ? 'За этот день есть учтённая жалоба.' : rule?.note,
@@ -769,7 +779,7 @@ function eventRows(
     if (!closedDays.has(at)) detail = 'Войдёт в балл после закрытия смены.';
     else if (gain < rule.add) detail = `За оценки не больше +${rules.score.ratingCap} за смену.`;
   }
-  const rows: FeedEntry[] = [{
+  const rows: Row[] = [{
     at, kind: 'points', text: rule.label, detail, delta: gain, count: 1, icon, index,
     ...(disputeKind(e, rules) !== null ? { disputable: true } : {}),
   }];
@@ -785,8 +795,8 @@ function eventRows(
 }
 
 /** Вехи: что изменилось в состоянии после события. */
-function milestones(at: string, prev: Core, next: Core, shown: Set<string>): FeedEntry[] {
-  const out: FeedEntry[] = [];
+function milestones(at: string, prev: Core, next: Core, shown: Set<string>): Row[] {
+  const out: Row[] = [];
   const row = (kind: FeedEntry['kind'], text: string, detail: string, icon: string): void => {
     out.push({ at, kind, text, detail, delta: 0, count: 1, icon });
   };
@@ -854,11 +864,14 @@ function buildFeed(events: CourierEvent[], rules: RulesConfig, ctx: EvaluateCont
   const shown = new Set<string>();
   if (prev.load.restReason) shown.add(`rest:${prev.load.restReason}`);
 
+  // Каждая строка помнит событие, от которого зависит: так новые записи отличаются от просмотренных
+  const stamp = (rows: Row[], upTo: number): void => { for (const row of rows) out.push({ ...row, upTo }); };
+
   for (let i = 0; i < events.length; i++) {
-    out.push(...eventRows(events[i], i, final.marks[i], final.tally, closedDays, rules));
+    stamp(eventRows(events[i], i, final.marks[i], final.tally, closedDays, rules), i);
     if (final.marks[i].why === 'invalid') continue;
     const next = evaluatePass(events.slice(0, i + 1), rules, stepCtx).core;
-    out.push(...milestones(events[i].at, prev, next, shown));
+    stamp(milestones(events[i].at, prev, next, shown), i);
     prev = next;
   }
 
@@ -874,6 +887,7 @@ function collapse(entries: FeedEntry[]): FeedEntry[] {
       && last.at === e.at && last.text === e.text && last.detail === e.detail) {
       last.count += 1;
       last.delta += e.delta;
+      last.upTo = e.upTo;
       delete last.index;
       continue;
     }

@@ -15,10 +15,17 @@ export interface SystemFact {
   found: string;
 }
 
-/** Выход, запланированный на оставшиеся дни текущей недели. */
+/** Выход, запланированный на оставшиеся дни текущей недели. Время записано как «09:00–15:00». */
 export interface PlannedExit {
   at: string;
   time: string;
+}
+
+/** Обычный рабочий день курьера. Из него складывается день, который симулятор записывает кнопкой «следующий день». */
+export interface UsualDay {
+  deliveries: number;
+  fives: number;
+  fours: number;
 }
 
 export interface Scenario {
@@ -33,6 +40,13 @@ export interface Scenario {
   facts: SystemFact[];
   /** Запланированные выходы на дни после today. */
   planned: PlannedExit[];
+  /** Обычный рабочий день этого курьера. */
+  usual: UsualDay;
+  /**
+   * С какой позиции журнала записи ещё не просмотрены. К началу показа курьер
+   * не видел только то, что пришло после последней доставки сегодняшнего дня.
+   */
+  unreadFrom: number;
 }
 
 interface Day {
@@ -97,6 +111,58 @@ function day(at: string, d: Day): CourierEvent[] {
 }
 
 const week = (days: [string, Day][]): CourierEvent[] => days.flatMap(([at, d]) => day(at, d));
+
+/** Позиция сразу за последней доставкой журнала. */
+function afterLastDelivery(events: CourierEvent[]): number {
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].type === 'delivery') return i + 1;
+  }
+  return 0;
+}
+
+/* ─────────────────── Время выхода ─────────────────── */
+
+const toMinutes = (clock: string): number => {
+  const [h, m] = clock.split(':').map(Number);
+  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+};
+
+/** Начало выхода, в минутах от полуночи. */
+export const exitStart = (time: string): number => toMinutes(time.split('–')[0] ?? '');
+
+/** Длина выхода в часах. */
+export function exitHours(time: string): number {
+  const [from, to] = time.split('–');
+  const minutes = toMinutes(to ?? '') - toMinutes(from ?? '');
+  return minutes > 0 ? Math.round(minutes / 30) / 2 : 0;
+}
+
+/** Минуты от полуночи как «09:00». */
+export function clockOf(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/** Чем закончился рабочий день, который симулятор записывает целиком. */
+export type WorkedDay = 'clean' | 'noted' | 'tare' | 'long';
+
+/**
+ * События обычного рабочего дня: выход, доставки, оценки, тара, закрытая смена.
+ * clean: без замечаний; noted: магазин оставил замечание при закрытии;
+ * tare: тара сдана не вся; long: смена длиной longHours.
+ */
+export function workedDay(scenario: Scenario, at: string, kind: WorkedDay, hours: number): CourierEvent[] {
+  return day(at, {
+    slot: 'ok',
+    deliveries: scenario.usual.deliveries,
+    fives: scenario.usual.fives,
+    fours: scenario.usual.fours,
+    tare: kind === 'tare' ? 'partial' : 'all',
+    shift: kind === 'noted' ? 'noted' : 'clean',
+    hours,
+  });
+}
 
 /* Все три журнала заканчиваются вечером четверга: смена четверга закрыта. */
 const TODAY = 'Чт';
@@ -187,6 +253,8 @@ export const SCENARIOS: Scenario[] = [
       { at: 'Пт', time: '09:00–15:00' },
       { at: 'Сб', time: '09:00–15:00' },
     ],
+    usual: { deliveries: 7, fives: 2, fours: 1 },
+    unreadFrom: afterLastDelivery(rookie),
   },
   {
     id: 'steady',
@@ -207,6 +275,8 @@ export const SCENARIOS: Scenario[] = [
       { at: 'Пт', time: '09:00–16:00' },
       { at: 'Сб', time: '10:00–17:00' },
     ],
+    usual: { deliveries: 13, fives: 4, fours: 1 },
+    unreadFrom: afterLastDelivery(steady),
   },
   {
     id: 'dip',
@@ -230,14 +300,77 @@ export const SCENARIOS: Scenario[] = [
       { at: 'Пт', time: '14:00–20:00' },
       { at: 'Вс', time: '09:00–15:00' },
     ],
+    usual: { deliveries: 13, fives: 3, fours: 1 },
+    unreadFrom: afterLastDelivery(dip),
   },
 ];
 
+// Погода без градусов: в концепте нет календарных дат, и время года на экране ничем не задано
 export const PROFILE: Record<string, { name: string; initial: string; sub: string; weather: string }> = {
-  rookie: { name: 'Айгуль', initial: 'А', sub: 'Даркстор «Примерный»', weather: 'Ясно, +18°' },
-  steady: { name: 'Ислам', initial: 'И', sub: 'Даркстор «Примерный» · велосипед', weather: 'Облачно, +14°' },
-  dip: { name: 'Ислам', initial: 'И', sub: 'Даркстор «Примерный» · велосипед', weather: 'Дождь, +6°' },
+  rookie: { name: 'Айгуль', initial: 'А', sub: 'Даркстор «Примерный»', weather: 'Ясно' },
+  steady: { name: 'Ислам', initial: 'И', sub: 'Даркстор «Примерный» · велосипед', weather: 'Облачно' },
+  dip: { name: 'Ислам', initial: 'И', sub: 'Даркстор «Примерный» · велосипед', weather: 'Дождь и ветер' },
 };
+
+/* ─────────────────── Выходы следующей недели ─────────────────── */
+
+/** Выход, который можно запланировать на следующую неделю. Календарных чисел нет: только день и время. */
+export interface WeekSlot {
+  day: string;
+  time: string;
+  /** Ранний: открывается раньше тем, у кого раннее планирование открыто. */
+  early: boolean;
+  /** Уже занят другим курьером. */
+  taken?: boolean;
+}
+
+// Три выхода из пяти ранние: это доля rules.reliability.earlySharePct.
+export const NEXT_WEEK: WeekSlot[] = [
+  { day: 'Пн', time: '09:00–15:00', early: true },
+  { day: 'Вт', time: '14:00–20:00', early: false },
+  { day: 'Ср', time: '09:00–15:00', early: true },
+  { day: 'Чт', time: '14:00–20:00', early: true, taken: true },
+  { day: 'Пт', time: '09:00–15:00', early: false },
+];
+
+/* ─────────────────── Уроки для опытного курьера ─────────────────── */
+
+/** Короткие уроки знака «Школа курьера». Новичок проходит ROOKIE_LESSONS. */
+export const COURSE_LESSONS = [
+  'Упаковка хрупкого',
+  'Сложные адреса и домофоны',
+  'Что делать при падении',
+  'Тара: что сдавать в конце смены',
+];
+
+/* ─────────────────── Заявки магазина: пример для роли «Куратор» ─────────────────── */
+
+/** Заявка другого курьера в очереди куратора. Имена вымышлены. */
+export interface QueueSample {
+  id: string;
+  who: string;
+  /** Что оспаривается, словами. */
+  label: string;
+  at: string;
+  reason: ExcuseId;
+  /** Пояснение курьера. */
+  note: string;
+  /** Сколько дней заявка ждёт ответа. */
+  waitDays: number;
+}
+
+export const CURATOR_QUEUE: QueueSample[] = [
+  { id: 'q1', who: 'Руслан Д.', label: 'Жалоба на повреждение', at: 'Вт', reason: 'packing', note: 'Пакет с молоком протёк ещё на сборке, фото есть в чате заказа.', waitDays: 1 },
+  { id: 'q2', who: 'Ольга В.', label: 'Оценка 1', at: 'Ср', reason: 'customer', note: 'Клиент не открыл дверь и не отвечал на звонки.', waitDays: 2 },
+  { id: 'q3', who: 'Денис П.', label: 'Пропущенный выход', at: 'Пн', reason: 'other', note: 'По дороге на выход сломался велосипед.', waitDays: 2 },
+];
+
+/**
+ * Обращения магазина за месяц к началу показа, пример. Три заявки из CURATOR_QUEUE
+ * ещё ждут ответа, поэтому отвеченных на три меньше. answerDays: сумма дней ответа
+ * по отвеченным, из неё считается средний срок.
+ */
+export const STORE_APPEALS = { month: 41, answered: 38, upheld: 13, answerDays: 76 };
 
 export function scenarioById(id: string): Scenario {
   return SCENARIOS.find((s) => s.id === id) ?? SCENARIOS[1];
