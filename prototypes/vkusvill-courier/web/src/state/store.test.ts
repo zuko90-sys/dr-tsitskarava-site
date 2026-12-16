@@ -232,6 +232,20 @@ describe('хранилище: не по моей вине', () => {
     expect(getState().snapshot.weekPoints).toBe(before);
   });
 
+  it('событие, добавленное на пятницу, система подтверждает по предупреждению на пятницу', () => {
+    pushEvent({ type: 'slot_missed', at: 'Пт', warnedAhead: false });
+    const added = getState().events.length - 1;
+    expect(getState().snapshot.counters.missedSlots).toBe(2);
+    contest(added, 'app_failure');          // сбоя в пятницу система не нашла
+    expect(getState().appeals).toEqual([{ index: added, reason: 'app_failure' }]);
+    resetScenario();
+    pushEvent({ type: 'slot_missed', at: 'Пт', warnedAhead: false });
+    contest(added, 'weather');              // штормовое предупреждение на пятницу объявлено
+    expect(getState().appeals).toEqual([]);
+    expect(getState().events[added]).toMatchObject({ excused: 'weather' });
+    expect(getState().snapshot.counters.missedSlots).toBe(1);
+  });
+
   it('список причин раскрывается и сворачивается', () => {
     const target = disputable(getState().events)[0];
     pickDispute(target.index);

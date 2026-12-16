@@ -1734,6 +1734,36 @@ describe('правила как обязательство', () => {
     expect(RULES.ratings).toEqual({ dropWorstBelow: 4, disputableUpTo: 2, lowBelow: 4 });
   });
 
+  it('числа, вписанные в тексты правил словами, совпадают с полями правил', () => {
+    const r = RULES.reliability;
+    // Причина «Заболел» называет срок паузы
+    const health = RULES.excuses.find((x) => x.id === 'health')!;
+    expect(health.proof).toContain(`на ${count(r.sickHoldDays, 'день', 'дня', 'дней')}`);
+    // Награда за уровень называет ту же смену, с которой уровень начинается
+    for (const l of RULES.levels) {
+      for (const n of (l.perk ?? '').match(/\d+/g) ?? []) expect(Number(n), l.name).toBe(l.from);
+    }
+    expect(RULES.levels.filter((l) => /\d/.test(l.perk ?? '')).map((l) => l.id)).toEqual(['own', 'master']);
+    // «За сутки» в подсказках — это срок бесплатной отмены
+    expect(r.freeCancelHours).toBe(24);
+    expect(RULES.fixes.filter((f) => f.text.includes('за сутки')).map((f) => f.id)).toEqual(['slots', 'late']);
+    expect(RULES.fixes.find((f) => f.id === 'late')!.text).toContain('половина пропуска');
+    expect(r.lateCancelWeight).toBe(0.5);
+    // Записи текущей версии в истории называют действующие числа
+    const now = RULES.changes.filter((c) => c.version === RULES.version).map((c) => c.text).join(' ');
+    expect(now).toContain(`от 0 до ${RULES.score.max}`);
+    expect(now).toContain(`приостановлено на ${count(r.sickHoldDays, 'день', 'дня', 'дней')}`);
+    expect(now).toContain(`первые ${count(RULES.levels[1].from, 'смена', 'смены', 'смен')}`);
+    expect(r.spareMisses).toBe(1);
+    expect(now).toContain('один пропуск за четыре недели');
+    expect(r.windowWeeks).toBe(4);
+    expect(RULES.load.restAfterDays).toBe(6);
+    expect(now).toContain('После шести рабочих дней подряд');
+    // Пояснение к инциденту и порог «ниже четырёх»
+    expect(RULES.ratings.lowBelow).toBe(4);
+    expect(RULES.points.find((p) => p.on === 'incident')!.note).toContain('ниже четырёх');
+  });
+
   it('личной цели недели и зачётных смен нет ни в правилах, ни в том, что отдаёт движок', () => {
     expect(Object.keys(RULES)).not.toContain('goal');
     expect(Object.keys(RULES)).not.toContain('rookieShifts');

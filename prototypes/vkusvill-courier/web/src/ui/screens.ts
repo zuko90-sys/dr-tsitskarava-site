@@ -97,8 +97,9 @@ function scoreBreakdown(s: Snapshot): string {
   if (s.shifts.length === 0) return '';
   const totals = s.shifts.map((x) => x.total);
   return C.stats('Из чего сложился балл смены',
+    // День подписан коротко («Пн»): с полным названием строка не помещается в карточку на узком экране
     s.shifts.map((x) => ({
-      k: `${DAY_NAMES[x.at] ?? x.at}: смена ${x.base}, оценки ${x.ratings}, тара ${x.tare}`,
+      k: `${x.at}: смена ${x.base}, оценки ${x.ratings}, тара ${x.tare}`,
       v: String(x.total),
     })),
     `За оценки не больше ${RULES.score.ratingCap} баллов за смену. Скорость и число доставок в балл не входят.`,
