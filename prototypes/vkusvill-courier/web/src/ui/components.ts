@@ -143,7 +143,7 @@ export function progressEntry(o: {
     + '<span class="entry__grid">'
     + `<span class="entry__cell"><span class="entry__k">Уровень</span><span class="entry__v">${esc(o.level)}</span></span>`
     + `<span class="entry__cell"><span class="entry__k">Балл смены</span><span class="entry__v num">${o.closed > 0 ? `${o.score} из ${o.max}` : '—'}</span></span>`
-    + `<span class="entry__cell"><span class="entry__k">Надёжность выходов</span><span class="entry__v num">${o.reliability === null ? '—' : `${o.reliability}%`}</span></span>`
+    + `<span class="entry__cell"><span class="entry__k">Надёжность</span><span class="entry__v num">${o.reliability === null ? '—' : `${o.reliability}%`}</span></span>`
     + '</span>'
     + `<span class="entry__news${o.unread > 0 ? ' entry__news--on' : ''}">${icon('bell', 2)}${esc(news)}</span>`
     + '</button>';
@@ -660,7 +660,7 @@ const exitWhen = (e: ExitView): string =>
 function cancelLines(e: ExitView): string[] {
   if (e.cancel === 'free' && e.deadline) return [`Бесплатно отменить можно ${onDay(e.deadline.day)} до ${e.deadline.time}.`];
   if (e.cancel === 'rest') return [`После ${REST_DAYS} подряд отмена бесплатная.`];
-  if (e.cancel === 'late') return ['Срок бесплатной отмены прошёл.', `Отмена сейчас считается как ${LATE_WEIGHT}.`, 'Передать коллеге можно без пропуска.'];
+  if (e.cancel === 'late') return ['Срок бесплатной отмены прошёл.', `Отмена сейчас считается как ${LATE_WEIGHT}.`];
   return [];
 }
 
@@ -670,23 +670,37 @@ function cancelLines(e: ExitView): string[] {
  */
 export function planning(a: AccessState, rookie: boolean): string {
   const paused = a.state === 'paused';
+  const numbers = `Надёжность выходов ${a.pct}%, нужно ${a.thresholdPct}%.`;
+  const sub = a.reason === 'newcomer' ? a.sub
+    : a.reason === 'reliable' ? `Ранние выходы открываются тебе ${onDay(R.earlyOpens.day)} в ${R.earlyOpens.time}.`
+      : a.reason === 'spare' ? `${numbers} Действует запасной пропуск.`
+        : `${numbers} Заказы и оплата не меняются.`;
   const lines: string[] = [];
-  if (!rookie && a.spare.text) lines.push(a.spare.text);
   if (paused) lines.push(`Вернётся через ${count(a.toRecover, 'выход', 'выхода', 'выходов')} без пропуска.`);
+  if (!rookie && a.spare.text) lines.push(`${a.spare.text}.`);
+  if (a.warning) lines.push(a.warning);
+  const appeal = paused ? `<button class="more" type="button" data-sheet-open="appeal">${icon('shield', 2)}Не по моей вине</button>` : '';
+  const bold = (items: string[]): string => items.map((t) => `<p class="unlock__s unlock__s--b">${esc(t)}</p>`).join('');
+
+  // Пауза после причины «Заболел» важнее остального: пока она идёт, новые выходы не запланировать
+  if (a.hold) {
+    const days = count(a.hold.days, 'день', 'дня', 'дней');
+    return '<section class="unlock unlock--warn" data-card="planning">'
+      + `<span class="unlock__ic">${icon('moon', 2)}</span>`
+      + '<div class="unlock__body"><h3 class="unlock__t">Планирование новых выходов приостановлено</h3>'
+      + `<p class="unlock__s">После причины «Заболел» пауза ${esc(days)}. Снова откроется ${esc(onDay(a.hold.resumes))}. Запланированные выходы остаются за тобой.</p>`
+      + bold([paused ? `${a.title}. ${numbers}` : `${a.title}.`, ...lines])
+      + appeal
+      + '</div></section>';
+  }
 
   return `<section class="unlock${paused ? ' unlock--warn' : ''}" data-card="planning">`
     + `<span class="unlock__ic">${icon(paused ? 'locked' : 'lock', 2)}</span>`
     + `<div class="unlock__body"><h3 class="unlock__t">${esc(a.title)}</h3>`
-    + `<p class="unlock__s">${esc(a.sub)}</p>`
-    + lines.map((t) => `<p class="unlock__s unlock__s--b">${esc(t)}</p>`).join('')
-    + (a.warning ? `<p class="unlock__s unlock__s--b">${esc(a.warning)}</p>` : '')
-    + (paused ? `<button class="btn btn--warn" type="button" data-sheet-open="appeal">${icon('shield', 2)}Не по моей вине</button>` : '')
-    + '</div></section>'
-    + (a.hold
-      ? `<section class="unlock unlock--warn" data-card="hold"><span class="unlock__ic">${icon('moon', 2)}</span>`
-        + `<div class="unlock__body"><h3 class="unlock__t">Планирование новых выходов приостановлено</h3>`
-        + `<p class="unlock__s">${esc(a.hold.text)} Уже запланированные выходы остаются за тобой.</p></div></section>`
-      : '');
+    + `<p class="unlock__s">${esc(sub)}</p>`
+    + bold(lines)
+    + appeal
+    + '</div></section>';
 }
 
 /** Вместо раннего планирования: курьеру партнёра выходы назначает его компания, у штатного график по договору. */
@@ -709,7 +723,7 @@ export function assigned(category: Exclude<Category, 'self'>): string {
 export function exitCard(o: {
   exit: ExitView | null; others: ExitView[]; remind: ReminderKind | null; hours: number; category: Category;
 }): string {
-  const list = o.others.length === 0 ? '' : '<p class="card__sub">Ещё на этой неделе</p><ul class="stat-list">'
+  const list = o.others.length === 0 ? '' : '<ul class="stat-list stat-list--more" aria-label="Другие выходы этой недели">'
     + o.others.map((e) => `<li class="stat"><span class="stat__k num">${esc(dayName(e.at))}, ${esc(e.time)}</span>`
       + `<span class="stat__line"></span><span class="stat__v">${esc(low(EXIT_STATE[e.status]))}</span></li>`).join('')
     + '</ul>';
@@ -729,9 +743,10 @@ export function exitCard(o: {
   if (e.status === 'handing') lines.unshift('Выход видят курьеры магазина. Пока его не взяли, он остаётся за тобой.');
   if (o.remind) lines.unshift('Всё в силе?');
 
-  return `<section class="card${o.remind ? ' card--green' : ''}" data-card="next-exit"><p class="card__label">${esc(head)}</p>`
+  return `<section class="card${o.remind ? ' card--green' : ''}" data-card="next-exit">`
+    + `<div class="card__head"><p class="card__label">${esc(head)}</p>`
+    + `<p class="pill pill--${e.status === 'confirmed' ? 'ok' : e.status === 'handing' ? 'warn' : 'plain'}">${esc(EXIT_STATE[e.status])}</p></div>`
     + `<h3 class="card__title">${esc(cap(exitWhen(e)))}, <span class="num">${esc(e.time)}</span></h3>`
-    + `<p class="pill pill--${e.status === 'confirmed' ? 'ok' : e.status === 'handing' ? 'warn' : 'plain'}">${esc(EXIT_STATE[e.status])}</p>`
     + `<p class="card__note">${esc(lines.join(' '))}</p>`
     + '<div class="actions">'
     + (e.status === 'confirmed' ? '' : `<button class="btn btn--ok" type="button" data-exit-confirm="${esc(e.at)}">Подтверждаю</button>`)
@@ -784,14 +799,15 @@ export function nextWeek(rows: SlotView[]): string {
 export function reliability(a: AccessState, category: Category): string {
   const self = category === 'self';
   const pct = a.pct === null ? '—' : self ? `${a.pct}%, нужно ${a.thresholdPct}%` : `${a.pct}%`;
-  return '<section class="card" data-card="reliability"><h3 class="card__label">Надёжность выходов</h3>'
+  return '<section class="card" data-card="reliability">'
+    + '<div class="card__head"><h3 class="card__label">Надёжность выходов</h3>'
+    + `<button class="more" type="button" data-sheet-open="reliability">Как считается${icon('next', 2.2)}</button></div>`
     + statList([
       { k: `Запланировано за ${WINDOW}`, v: fmtHalf(a.booked) },
       { k: 'Отработано', v: fmtHalf(a.kept) },
       { k: 'Надёжность', v: pct, mood: !self || a.pct === null ? undefined : a.state === 'paused' ? 'warn' : 'good' },
     ])
     + (self ? '' : `<p class="card__note">Справочно. ${NO_EFFECT} не влияет.</p>`)
-    + `<button class="more more--wide" type="button" data-sheet-open="reliability">${icon('info', 2)}Как считается</button>`
     + '</section>';
 }
 
@@ -856,9 +872,6 @@ export function rulesSheet(category: Category): string {
     return `<p class="rules__sub">${esc(BUCKET_NAME[b])}</p>${[...paid, ...zero, ...limit].join('')}`;
   }).join('');
 
-  const noPoints = RULES.points.filter((p) => !p.bucket && ['helped', 'mentored', 'kudos', 'training', 'pdd_test'].includes(p.on))
-    .map((p) => low(p.label)).join(', ');
-
   const excusesByKind: [string, string][] = [
     ['Жалоба на повреждение', excusesFor('damage').map((x) => x.label).join('; ')],
     ['Другая жалоба и оценка 1–' + RULES.ratings.disputableUpTo, excusesFor('order').map((x) => x.label).join('; ')],
@@ -874,7 +887,8 @@ export function rulesSheet(category: Category): string {
       + text(`Одна закрытая смена даёт до ${RULES.score.max} баллов. Балл смены — это среднее за закрытые смены недели.`)
       + text('Смена с замечанием — это замечание магазина при закрытии или учтённая жалоба за этот день. Жалоба на опоздание не учитывается.')
       + text(`Худшая оценка недели ниже ${RULES.ratings.dropWorstBelow} не учитывается. Баллы только прибавляются.`)
-      + text(`Баллов не дают: ${noPoints}. Они идут в знаки и в «Тёплые слова».`)
+      + text('Баллов не дают сам выход, помощь коллеге, смена с новичком, «спасибо», урок и тест по ПДД.')
+      + text('Выходы идут в надёжность, остальное идёт в знаки и в «Тёплые слова».')
       + text(`${NO_EFFECT} балл смены не влияет.`))
 
     + rulesBlock('Уровни', RULES.levels.map((l, i) => rule(l.name, levelFrom(l.from, i === 0))).join('')
@@ -890,13 +904,15 @@ export function rulesSheet(category: Category): string {
         + `<span>${esc(badgeHow(b))}</span></div>`).join('')
       + text('Полученный знак остаётся навсегда. Знаки не обнуляются. Знака «без происшествий» нет.'))
 
-    + rulesBlock('Надёжность выходов', rule(`Доля отработанных выходов от запланированных, за ${WINDOW}`, 'в процентах')
-      + rule('Отмена ' + FREE_CANCEL, 'бесплатная, не учитывается')
+    + rulesBlock('Надёжность выходов и отмены', text(`Надёжность выходов — это доля отработанных выходов от запланированных за ${WINDOW}.`)
+      + rule('Выход отработан', 'идёт в плюс')
+      + rule('Бесплатная отмена', 'не учитывается')
       + rule('Поздняя отмена', LATE_WEIGHT)
       + rule('Пропущенный выход', 'пропуск')
-      + rule('Выход передан коллеге, и коллега его взял', 'не учитывается')
-      + (RULES.load.freeCancelAfterRest ? rule(`Отмена следующего выхода после ${REST_DAYS} подряд`, 'бесплатная в любой момент') : '')
-      + text('Считается одно: отработан ли запланированный выход. Процент округляется вниз.')
+      + rule('Выход взял коллега', 'не учитывается')
+      + text(`Отмена бесплатная, если сделана ${FREE_CANCEL}. Позже срока это поздняя отмена.`)
+      + (RULES.load.freeCancelAfterRest ? text(`После ${REST_DAYS} подряд отмена следующего выхода бесплатная в любой момент.`) : '')
+      + text('Процент округляется вниз. Оценки, жалобы и балл смены в надёжность не входят.')
       + (self ? '' : text(`Для этой категории надёжность показана справочно. ${NO_EFFECT} не влияет.`)))
 
     + (self
@@ -906,18 +922,18 @@ export function rulesSheet(category: Category): string {
         + rule('Остальные выходы открываются всем', `${onDay(R.generalOpens.day)} в ${R.generalOpens.time}`)
         + rule('Доля ранних выходов', `${R.earlySharePct}%`)
         + rule(`Первые ${first}`, 'открыто без условий')
-        + rule(`Предупреждение новичку о надёжности`, `с ${R.rookieWarnFrom}-й смены`)
-        + rule('После причины «Заболел» планирование новых выходов приостановлено', `на ${days(R.sickHoldDays)}`)
+        + rule('Новичка предупредим о надёжности', `с ${R.rookieWarnFrom}-й смены`)
+        + rule('Пауза планирования после причины «Заболел»', days(R.sickHoldDays))
         + text('Запасной пропуск: один пропуск раннее планирование не останавливает. Порог одинаковый для всех.')
         + text('Пауза временная: старые пропуски выходят из расчёта. На заказы и оплату пауза не влияет.'))
       : rulesBlock('Планирование выходов', text(category === 'partner'
         ? 'Выходы тебе назначает твоя компания. Раннего планирования нет.'
         : 'График задаёт трудовой договор. Раннего планирования нет.')))
 
-    + rulesBlock('Отдых', rule('Приложение предложит отдохнуть после рабочих дней подряд', String(RULES.load.restAfterDays))
-      + rule('Или после часов за неделю', String(RULES.load.maxWeekHours))
-      + rule('Напомнит о перерыве, если смена длится часов', `от ${RULES.load.breakAfterHours}`)
-      + rule('Посоветует закончить, если за день часов', `от ${RULES.load.stopAfterHours}`)
+    + rulesBlock('Отдых', rule('Приложение предложит отдохнуть', `после ${REST_DAYS} подряд`)
+      + rule('Или', `с ${count(RULES.load.maxWeekHours, 'часа', 'часов', 'часов')} за неделю`)
+      + rule('Напомнит о перерыве', `в смене от ${count(RULES.load.breakAfterHours, 'часа', 'часов', 'часов')}`)
+      + rule('Посоветует закончить', `от ${count(RULES.load.stopAfterHours, 'часа', 'часов', 'часов')} за день`)
       + text('Рабочий день — это день с закрытой сменой или доставкой.'))
 
     + rulesBlock('Не по моей вине', RULES.excuses.map((x) => `<div class="rules__row"><span>${esc(x.label)}</span><b class="rules__who">${CHECK_NAME[x.check]}</b></div>`).join('')
@@ -933,8 +949,8 @@ export function rulesSheet(category: Category): string {
 
     + (self
       ? rulesBlock('Лига, по желанию', rule('Включает и выключает', 'сам курьер')
-        + rule('Что сравнивается', `средний балл смены за ${count(RULES.league.windowWeeks, 'законченную неделю', 'законченные недели', 'законченных недель')}`)
         + rule('Что видно', 'только своя треть')
+        + text(`Сравнивается средний балл смены за ${count(RULES.league.windowWeeks, 'законченную неделю', 'законченные недели', 'законченных недель')}.`)
         + text(`Мест и имён нет. ${NO_EFFECT} лига не влияет. Первые ${first} лиги нет.`))
       : rulesBlock('Лига', text('Для этой категории лиги нет.')))
 
@@ -1074,8 +1090,8 @@ export function appealSheet(o: {
  * от выхода следующей недели. Курьер видит последствие до того, как нажмёт.
  */
 export function askSheet(o: { ask: Ask; exit: ExitView | null; slot: SlotView | null; paused: boolean }): string {
-  const actions = (yes: string, extra = ''): string => '<div class="actions actions--sheet">'
-    + `<button class="btn btn--ok" type="button" data-ask-yes>${esc(yes)}</button>${extra}`
+  const actions = (yes: string, extra = '', tone = 'ok'): string => '<div class="actions actions--sheet">'
+    + `<button class="btn btn--${tone}" type="button" data-ask-yes>${esc(yes)}</button>${extra}`
     + '<button class="btn" type="button" data-ask-no>Оставить как есть</button></div>';
   const what = (e: ExitView | null): string =>
     (e ? `<p class="sheet__lead num"><b>${esc(cap(exitWhen(e)))}, ${esc(e.time)}</b></p>` : '');
@@ -1093,8 +1109,8 @@ export function askSheet(o: { ask: Ask; exit: ExitView | null; slot: SlotView | 
       ? `<button class="btn" type="button" data-exit-hand="${esc(o.exit.at)}">Передать коллеге</button>` : '';
     return sheet('Отменить выход?', what(o.exit)
       + (o.exit ? cancelLines(o.exit).map(text).join('') : '')
-      + (late ? '' : text('В надёжности выходов такая отмена не учитывается.'))
-      + actions('Отменить выход', hand), 'ask');
+      + (late ? text('Передать выход коллеге можно без пропуска.') : text('В надёжности выходов такая отмена не учитывается.'))
+      + actions('Отменить выход', hand, late ? 'warn' : 'ok'), 'ask');
   }
   const s = o.slot;
   return sheet('Отказаться от выхода?', (s ? `<p class="sheet__lead num"><b>${esc(cap(onDay(s.day)))} на следующей неделе, ${esc(s.time)}</b></p>` : '')

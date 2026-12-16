@@ -187,7 +187,7 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .viewport--solo{padding-top:18px}
 .viewport::-webkit-scrollbar{width:5px}
 .viewport::-webkit-scrollbar-thumb{background:var(--line);border-radius:99px}
-.screen{display:flex;flex-direction:column;gap:12px;animation:slide .28s cubic-bezier(.22,1,.36,1) both}
+.screen{display:flex;flex-direction:column;gap:10px;animation:slide .28s cubic-bezier(.22,1,.36,1) both}
 .screen.is-still{animation:none}
 @keyframes slide{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
@@ -204,6 +204,9 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .card__note{font-size:14px;color:var(--ink-2);margin-top:8px;line-height:1.45}
 .card__note b{color:var(--ink);font-weight:600}
 .card__sub{font-size:12.5px;font-weight:600;color:var(--ink-3);margin-top:14px}
+.card__head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px}
+.card__head .more{margin:-8px 0;font-size:12.5px;gap:3px}
+.card__head .pill{margin-top:0;flex:none}
 
 /* Кнопки внутри экрана: цель нажатия не меньше 44 px */
 .btn{
@@ -220,6 +223,7 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .btn--ok:hover{border-color:var(--green-deep)}
 .btn--warn{border-color:var(--amber-line);color:var(--amber)}
 .card > .btn,.unlock__body > .btn{margin-top:12px}
+.unlock--warn .more{color:var(--amber);margin:0 0 -8px}
 .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .actions .btn{flex:1 1 auto}
 .actions--sheet{flex-direction:column}
@@ -277,6 +281,7 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .ring-side .card__note{margin-top:4px}
 
 .stat-list{display:flex;flex-direction:column;gap:9px;margin-top:10px;min-width:0}
+.stat-list--more{margin-top:12px;padding-top:10px;border-top:1px solid var(--line-soft)}
 .stat{display:flex;align-items:baseline;gap:8px;font-size:14px}
 .stat__k{color:var(--ink-2);min-width:0}
 .stat__line{flex:1;min-width:12px;border-bottom:1px dotted var(--line);transform:translateY(-3px)}
@@ -511,7 +516,7 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .summary{font-size:14px;line-height:1.55;color:var(--ink-2);margin-top:8px}
 
 /* Раннее планирование: открыто, на паузе или его нет */
-.unlock{display:flex;gap:12px;align-items:flex-start;padding:14px 15px;border-radius:var(--r-lg);background:var(--green-soft);border:1px solid var(--green-line)}
+.unlock{display:flex;gap:12px;align-items:flex-start;padding:13px 15px;border-radius:var(--r-lg);background:var(--green-soft);border:1px solid var(--green-line)}
 .unlock--warn{background:var(--amber-soft);border-color:var(--amber-line)}
 .unlock--off{background:var(--surface);border-color:var(--line)}
 .unlock__ic{width:38px;height:38px;border-radius:12px;flex:none;display:grid;place-items:center;background:var(--green-deep);color:var(--surface)}
@@ -532,8 +537,8 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .pill--warn{background:var(--amber-line);color:var(--amber)}
 
 /* Выходы следующей недели */
-.slots{display:flex;flex-direction:column;gap:6px;margin-top:10px}
-.slot{display:flex;align-items:center;gap:10px;min-height:52px;padding:4px 4px 4px 12px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
+.slots{display:flex;flex-direction:column;gap:4px;margin-top:8px}
+.slot{display:flex;align-items:center;gap:10px;min-height:48px;padding:2px 2px 2px 12px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
 .slot__day{width:26px;flex:none;font-size:14px;font-weight:600}
 .slot__time{flex:1;min-width:0;display:flex;flex-direction:column;font-size:14px;line-height:1.25}
 .slot__time .num{white-space:nowrap}
@@ -552,6 +557,9 @@ button.slot__pill:active{transform:translateY(1px)}
 .slot__pill--mine svg{width:12px;height:12px}
 button.slot__pill--mine:hover{background:var(--green-deep);opacity:.9}
 .slot.taken .slot__day,.slot.taken .slot__time{color:var(--ink-3)}
+/* Подпись вместо кнопки: нажимать нечего, строка ниже */
+span.slot__pill{min-height:34px}
+.slot:has(span.slot__pill){min-height:42px}
 
 /* Нижняя панель: как в действующем приложении */
 .tabbar{flex:none;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;padding:7px 8px 13px;background:var(--surface);border-top:1px solid var(--line)}
@@ -647,7 +655,7 @@ button.slot__pill--mine:hover{background:var(--green-deep);opacity:.9}
 .dispute--filed{border-color:var(--amber-line);background:var(--amber-soft)}
 .dispute--done{border-color:var(--green-line);background:var(--green-soft)}
 .dispute--open{flex-direction:column;align-items:stretch}
-.dispute__body{flex:1;min-width:150px;display:flex;flex-direction:column;gap:2px}
+.dispute__body{flex:1;min-width:60%;display:flex;flex-direction:column;gap:2px}
 .dispute__t{font-size:14px;font-weight:600;line-height:1.3}
 .dispute__m{font-size:12.5px;color:var(--ink-2)}
 .dispute__state{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;color:var(--amber);white-space:nowrap}
@@ -675,7 +683,8 @@ button.reason:hover{border-color:var(--green-line);background:var(--green-soft)}
 .rules__h{font-family:var(--display);font-size:15px;font-weight:600;letter-spacing:-.02em;margin:8px 0 4px;color:var(--ink)}
 .rules__sub{font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);margin:10px 0 2px}
 .rules__row{display:flex;justify-content:space-between;align-items:baseline;gap:14px;font-size:14px;color:var(--ink-2);padding:7px 0;border-bottom:1px solid var(--line-soft)}
-.rules__row b{font-weight:600;color:var(--ink);text-align:right;max-width:52%}
+.rules__row span{min-width:0}
+.rules__row b{flex:none;font-weight:600;color:var(--ink);text-align:right;white-space:nowrap}
 .rules__row b.rules__who{font-size:12.5px;color:var(--ink-2);font-weight:500;white-space:nowrap}
 .rules__change{display:flex;flex-direction:column;gap:2px;font-size:14px;line-height:1.45;color:var(--ink-2);padding:8px 0;border-bottom:1px solid var(--line-soft)}
 .rules__date{font-size:12.5px;color:var(--green-deep);font-weight:600}

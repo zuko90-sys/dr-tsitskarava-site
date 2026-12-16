@@ -17,7 +17,7 @@ import type { BadgeRule, RulesConfig } from './types';
 /* Два знака входят в оба набора: и в первые смены, и в основной. */
 const PDD: BadgeRule = {
   id: 'pdd', name: 'Тест по ПДД', icon: 'check', need: 1,
-  how: 'Тест сдан. Допуск к заказам действует год.',
+  how: 'Тест сдан. Допуск к заказам открыт.',
   counts: { on: 'pdd_test' },
 };
 
@@ -78,24 +78,24 @@ export const RULES: RulesConfig = {
     { on: 'complaint', match: { kind: 'damage' }, add: 0, label: 'Жалоба на повреждение', note: 'Баллы не снимаются. Смена этого дня считается с замечанием.', icon: 'alert' },
     // Опоздание — это время, а время в балл не входит ни прямо, ни через жалобу.
     { on: 'complaint', match: { kind: 'late' }, add: 0, label: 'Жалоба на опоздание', note: 'Не учитывается: время в пути зависит от сборки и маршрута.', icon: 'clock' },
-    { on: 'complaint', match: { kind: 'other' }, add: 0, label: 'Жалоба', note: 'Баллы не снимаются. Смена этого дня считается с замечанием.', icon: 'alert' },
+    { on: 'complaint', match: { kind: 'other' }, add: 0, label: 'Другая жалоба', note: 'Баллы не снимаются. Смена этого дня считается с замечанием.', icon: 'alert' },
 
     // Выход баллов не даёт, пропуск их не снимает. Выходы идут только в надёжность.
     { on: 'slot_missed', match: { warnedAhead: true, late: true }, add: 0, label: 'Выход отменён позже срока', note: 'В надёжности считается как половина пропуска.', icon: 'calendar' },
-    { on: 'slot_missed', match: { warnedAhead: true }, add: 0, label: 'Выход отменён заранее', note: 'Бесплатно, в надёжности не учитывается.', icon: 'calendar' },
+    { on: 'slot_missed', match: { warnedAhead: true }, add: 0, label: 'Выход отменён бесплатно', note: 'В надёжности не учитывается.', icon: 'calendar' },
     { on: 'slot_missed', match: { warnedAhead: false }, add: 0, label: 'Пропущенный выход', note: 'Учитывается в надёжности выходов.', icon: 'calendar' },
     { on: 'slot_handed', add: 0, label: 'Выход передан коллеге', note: 'Коллега забрал выход. В надёжности он не учитывается.', icon: 'calendar' },
 
     // Помощь, наставничество и «спасибо» баллов не дают: иначе их начнут
     // выпрашивать. Они идут в знаки и в «Тёплые слова».
-    { on: 'helped', add: 0, label: 'Помощь коллеге', note: 'Идёт в знак «Своё плечо».', icon: 'hand' },
+    { on: 'helped', add: 0, label: 'Помощь коллеге', note: 'Идёт в знак «Выручаю коллег».', icon: 'hand' },
     { on: 'mentored', add: 0, label: 'Смена с новичком', note: 'Идёт в знак «Провёл новичков».', icon: 'users' },
     { on: 'kudos', add: 0, label: 'Спасибо от коллеги', icon: 'heart' },
 
     // Инцидент ни на что не влияет. Любое последствие заставляет его скрывать.
     { on: 'incident', add: 0, label: 'Инцидент отмечен', note: 'Ни на что не влияет. Жалобы и оценки ниже четырёх за этот день не учитываются.', icon: 'alert' },
 
-    { on: 'pdd_test', add: 0, label: 'Тест по ПДД сдан', note: 'Допуск к заказам действует год.', icon: 'check' },
+    { on: 'pdd_test', add: 0, label: 'Тест по ПДД сдан', note: 'Допуск к заказам открыт.', icon: 'check' },
     { on: 'training', add: 0, label: 'Урок пройден', icon: 'book' },
   ],
 
@@ -135,7 +135,7 @@ export const RULES: RulesConfig = {
     PDD,
     {
       id: 'school', name: 'Школа курьера', icon: 'book', need: 5,
-      how: '{need:короткий урок|коротких урока|коротких уроков}: упаковка хрупкого, холодовая цепь, сложные адреса, тара, действия при падении.',
+      how: '{need:короткий урок|коротких урока|коротких уроков}: упаковка хрупкого, охлаждённые продукты, сложные адреса, тара, действия при падении.',
       counts: { on: 'training' },
     },
     {
@@ -144,7 +144,7 @@ export const RULES: RulesConfig = {
       counts: { on: 'mentored' },
     },
     {
-      id: 'helper', name: 'Своё плечо', icon: 'hand', need: 10,
+      id: 'helper', name: 'Выручаю коллег', icon: 'hand', need: 10,
       how: '{need:раз|раза|раз} выручить коллегу: подменить, забрать заказ, довезти забытое.',
       counts: { on: 'helped' },
     },
@@ -209,7 +209,7 @@ export const RULES: RulesConfig = {
       id: 'other',
       when: { counter: 'otherComplaints', gte: 1 },
       title: 'Других жалоб: {n}',
-      text: 'Текст жалобы есть в «Событиях». Если причина была не в тебе, отметь «Не по моей вине».',
+      text: 'Жалоба видна в «Событиях». Если причина была не в тебе, отметь «Не по моей вине».',
     },
     {
       id: 'ratings',

@@ -169,7 +169,7 @@ describe('балл смены', () => {
       expect(s.shifts[0]).toMatchObject({ base: 25, remark: 'complaint', total: 75 });
       expect(s.shiftScore).toBe(75);
       const rows = s.feed.filter((f) => f.kind === 'points');
-      expect(rows.find((f) => f.text.startsWith('Жалоба'))!.delta).toBe(0);
+      expect(rows.find((f) => /алоба/.test(f.text))!.delta).toBe(0);
       expect(rows.find((f) => f.text === 'Смена с замечанием')).toMatchObject({ delta: 25, detail: 'За этот день есть учтённая жалоба.' });
     }
   });
@@ -724,7 +724,7 @@ describe('надёжность и раннее планирование', () => 
     const paused = run([], slots(20, 17)).access;
     expect(paused).toMatchObject({ state: 'paused', reason: 'below', pct: 85 });
     expect(paused.title).toBe('Раннее планирование на паузе');
-    expect(paused.sub).toBe('Надёжность 85% при пороге 90%. Выходы на следующую неделю откроются в пятницу в 12:00, как всем. Заказы и оплата не меняются.');
+    expect(paused.sub).toBe('Надёжность выходов 85%, нужно 90%. Выходы на следующую неделю откроются в пятницу в 12:00, как всем. Заказы и оплата не меняются.');
   });
 
   it('процент округляется вниз: 26 из 29 это 89%, а не 90%', () => {
@@ -811,7 +811,7 @@ describe('надёжность и раннее планирование', () => 
     const miss = run([missed()], slots(9, 9));
     expect(miss.access).toMatchObject({ booked: 10, kept: 9, pct: 90 });
     expect(miss.counters.missedSlots).toBe(1);
-    expect(run([freeCancel()], slots(9, 9)).feed[0]).toMatchObject({ text: 'Выход отменён заранее', detail: 'Бесплатно, в надёжности не учитывается.' });
+    expect(run([freeCancel()], slots(9, 9)).feed[0]).toMatchObject({ text: 'Выход отменён бесплатно', detail: 'В надёжности не учитывается.' });
   });
 
   it('выход, который забрал коллега, в запланированные не входит', () => {
@@ -829,7 +829,7 @@ describe('надёжность и раннее планирование', () => 
     const one = run([missed()], slots(6, 6)).access;                 // 6 из 7: 85%
     expect(one).toMatchObject({ state: 'open', reason: 'spare', pct: 85, toRecover: 0 });
     expect(one.spare).toEqual({ total: 1, left: 0, text: 'Запасной пропуск: использован, вернётся через 4 недели' });
-    expect(one.sub).toBe('Надёжность 85% при пороге 90%. Действует запасной пропуск: один пропуск за 4 недели планирование не останавливает.');
+    expect(one.sub).toBe('Надёжность выходов 85%, нужно 90%. Действует запасной пропуск: один пропуск за 4 недели планирование не останавливает.');
 
     const two = run([missed('Вт'), missed('Ср')], slots(6, 6)).access;   // второй пропуск уже останавливает
     expect(two).toMatchObject({ state: 'paused', reason: 'below', pct: 75 });
@@ -1072,7 +1072,7 @@ describe('инцидент', () => {
     expect(s.rating).toBe(4.5);
     expect(s.fixes).toHaveLength(0);
     const lifted = s.feed.filter((f) => f.detail === 'Не учтено: инцидент в этот день');
-    expect(lifted.map((f) => f.text)).toEqual(['Оценка 3', 'Оценка 2', 'Оценка 1', 'Жалоба', 'Жалоба на повреждение']);
+    expect(lifted.map((f) => f.text)).toEqual(['Оценка 3', 'Оценка 2', 'Оценка 1', 'Другая жалоба', 'Жалоба на повреждение']);
     expect(lifted.every((f) => f.kind === 'excused' && f.delta === 0)).toBe(true);
     // Жалоба на опоздание и так не учитывается: снимать нечего, строка у неё прежняя
     expect(s.feed.find((f) => f.text === 'Жалоба на опоздание')).toMatchObject({ kind: 'points', detail: 'Не учитывается: время в пути зависит от сборки и маршрута.' });
@@ -1666,7 +1666,7 @@ describe('неделя словами', () => {
     const s = scenario('dip');
     expect(s.summary).toBe('Закрыто 3 смены, средняя оценка 4,60. Балл смены 72 из 100. '
       + 'За неделю: 1 пропущенный выход, 1 жалоба на повреждение, 1 низкая оценка. '
-      + 'Раннее планирование на паузе: надёжность выходов 88% при пороге 90%. Нужно ещё 2 выхода без пропуска. '
+      + 'Раннее планирование на паузе: надёжность выходов 88%, нужно 90%. Нужно ещё 2 выхода без пропуска. '
       + 'Инцидент на балл и знаки не повлиял. 3 события за этот день не учтены без заявки. '
       + 'Скоро знак «Свой район»: 193 из 200, не хватает 7.');
     // Балл и раннее планирование не стоят в одном предложении: одно от другого не зависит
@@ -1705,7 +1705,7 @@ describe('неделя словами', () => {
 
   it('запасной пропуск и предупреждение новичку попадают в сводку', () => {
     expect(run([missed()], { slotsBefore: { booked: 6, kept: 6 } }).summary)
-      .toContain('Раннее планирование открыто: действует запасной пропуск. Надёжность выходов 85% при пороге 90%.');
+      .toContain('Раннее планирование открыто: действует запасной пропуск. Надёжность выходов 85%, нужно 90%.');
     expect(run([], { shiftsBefore: 22, slotsBefore: { booked: 10, kept: 5 } }).summary)
       .toContain('С 30-й смены раннее планирование зависит от надёжности. Сейчас 50%, нужно 90%.');
     expect(run([missed('Вт', 'health')]).summary).toContain('планирование новых выходов приостановлено на 3 дня');

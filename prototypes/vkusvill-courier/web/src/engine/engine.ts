@@ -459,7 +459,7 @@ function accessOf(
   const covered = below && r.spareMisses > 0 && missed <= r.spareMisses;
 
   const base = { pct, booked, kept, thresholdPct: r.thresholdPct, spare, hold: holdOf(events, marks, today, rules) };
-  const numbers = `Надёжность ${pct}% при пороге ${r.thresholdPct}%.`;
+  const numbers = `Надёжность выходов ${pct}%, нужно ${r.thresholdPct}%.`;
 
   if (isRookie) {
     const warn = below && !covered && counters.totalShifts >= r.rookieWarnFrom;

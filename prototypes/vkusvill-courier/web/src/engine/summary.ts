@@ -41,10 +41,10 @@ export function summarize(
   } else if (a.reason === 'reliable') {
     more.push(a.pct === null ? 'Раннее планирование открыто.' : `Раннее планирование открыто: надёжность выходов ${a.pct}%.`);
   } else if (a.reason === 'spare') {
-    more.push(`Раннее планирование открыто: действует запасной пропуск. Надёжность выходов ${a.pct}% при пороге ${a.thresholdPct}%.`);
+    more.push(`Раннее планирование открыто: действует запасной пропуск. Надёжность выходов ${a.pct}%, нужно ${a.thresholdPct}%.`);
   } else {
     const n = a.toRecover;
-    more.push(`Раннее планирование на паузе: надёжность выходов ${a.pct}% при пороге ${a.thresholdPct}%. `
+    more.push(`Раннее планирование на паузе: надёжность выходов ${a.pct}%, нужно ${a.thresholdPct}%. `
       + `${plural(n, 'Нужен', 'Нужно', 'Нужно')} ещё ${count(n, 'выход', 'выхода', 'выходов')} без пропуска.`);
   }
   if (a.warning) more.push(a.warning);
