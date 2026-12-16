@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DAY_ORDER } from './days';
-import { evaluate, excuseOf, isValidEvent, markAll, storeGoal } from './engine';
+import { disputeKind, evaluate, excuseOf, isValidEvent, markAll, storeGoal } from './engine';
 import { RULES } from './rules';
 import { count, fill, floorPct, plural } from './text';
 import type { BadgeCarry, CourierEvent, EvaluateContext, ExcuseId, RulesConfig, Snapshot } from './types';
@@ -160,7 +160,7 @@ describe('балл смены', () => {
     const s = run([shift('Пн', 6, false)]);
     expect(s.shifts[0]).toMatchObject({ base: 25, remark: 'store' });
     expect(s.counters.cleanShifts).toBe(0);
-    expect(s.feed[0]).toMatchObject({ text: 'Смена с замечанием', delta: 25, detail: 'Замечание магазина при закрытии.' });
+    expect(s.feed[0]).toMatchObject({ text: 'Смена с замечанием', delta: 25, detail: 'Замечание магазина при закрытии. За эту смену 25 баллов вместо 50.', disputable: true });
   });
 
   it('учтённая жалоба делает смену сменой с замечанием, сама жалоба даёт 0', () => {
@@ -170,7 +170,7 @@ describe('балл смены', () => {
       expect(s.shiftScore).toBe(75);
       const rows = s.feed.filter((f) => f.kind === 'points');
       expect(rows.find((f) => /алоба/.test(f.text))!.delta).toBe(0);
-      expect(rows.find((f) => f.text === 'Смена с замечанием')).toMatchObject({ delta: 25, detail: 'За этот день есть учтённая жалоба.' });
+      expect(rows.find((f) => f.text === 'Смена с замечанием')).toMatchObject({ delta: 25, detail: 'За этот день есть учтённая жалоба. За эту смену 25 баллов вместо 50.' });
     }
   });
 
@@ -462,7 +462,7 @@ describe('уровни', () => {
     const badges = new Set([...RULES.badges, ...RULES.rookieBadges].map((b) => b.name));
     for (const l of RULES.levels) expect(badges.has(l.name), l.name).toBe(false);
     expect([...badges]).toContain('Свой район');
-    expect([...badges]).toContain('Провёл новичков');
+    expect([...badges]).toContain('Наставник новичков');
     expect([...badges]).not.toContain('Наставник');
   });
 });
@@ -571,7 +571,7 @@ describe('знаки', () => {
     const s = run(many(3, () => ({ type: 'mentored', at: 'Пн' }) as CourierEvent));
     expect(badge(s, 'mentor').earned).toBe(true);
     const win = s.feed.find((f) => f.kind === 'badge')!;
-    expect(win.text).toBe('Знак «Провёл новичков»');
+    expect(win.text).toBe('Знак «Наставник новичков»');
     expect(win.detail).toBe('Получен. Знак остаётся у тебя.');
   });
 
@@ -627,7 +627,7 @@ describe('знаки', () => {
   });
 
   it('вместо знака «без происшествий» есть тест по ПДД и уроки', () => {
-    const s = run([{ type: 'pdd_test', at: 'Пн' }, { type: 'training', at: 'Пн', topic: 'Упаковка хрупкого' }]);
+    const s = run([{ type: 'pdd_test', at: 'Пн' }, { type: 'training', at: 'Пн', topic: 'Упаковка хрупкого', course: true }]);
     expect(badge(s, 'pdd').earned).toBe(true);
     expect(badge(s, 'school').done).toBe(1);
     expect(s.feed.find((f) => f.text === 'Урок пройден')!.detail).toBe('Упаковка хрупкого');
@@ -690,9 +690,16 @@ describe('знаки первых смен', () => {
   });
 
   it('новичок видит и основной знак, если уже получил его', () => {
-    const s = run(many(5, (i) => ({ type: 'training', at: 'Пн', topic: `Урок ${i + 1}` }) as CourierEvent), { shiftsBefore: 3 });
+    const s = run(many(5, (i) => ({ type: 'training', at: 'Пн', topic: `Урок ${i + 1}`, course: true }) as CourierEvent), { shiftsBefore: 3 });
     expect(s.badges.map((b) => b.id)).toContain('school');
     expect(s.feed.some((f) => f.text === 'Знак «Школа курьера»')).toBe(true);
+  });
+
+  it('уроки первых смен в «Школу курьера» не идут: знак считает только короткие уроки', () => {
+    const s = run(many(9, (i) => ({ type: 'training', at: 'Пн', topic: `Урок новичка ${i + 1}` }) as CourierEvent), { shiftsBefore: 3 });
+    expect(s.badges.map((b) => b.id)).not.toContain('school');
+    expect(s.feed.some((f) => f.kind === 'badge')).toBe(false);
+    expect(run(many(9, (i) => ({ type: 'training', at: 'Пн', topic: `Урок ${i}` }) as CourierEvent), { shiftsBefore: 40 }).badges.find((b) => b.id === 'school')!.done).toBe(0);
   });
 
   it('свойство: полученный знак не пропадает ни после одного события', () => {
@@ -724,7 +731,7 @@ describe('надёжность и раннее планирование', () => 
     const paused = run([], slots(20, 17)).access;
     expect(paused).toMatchObject({ state: 'paused', reason: 'below', pct: 85 });
     expect(paused.title).toBe('Раннее планирование на паузе');
-    expect(paused.sub).toBe('Надёжность выходов 85%, нужно 90%. Выходы на следующую неделю откроются в пятницу в 12:00, как всем. Заказы и оплата не меняются.');
+    expect(paused.sub).toBe('Надёжность выходов 85%, нужно 90%. Выходы на следующую неделю откроются тебе в пятницу в 12:00, на сутки позже раннего срока. На заказы и ставку пауза не влияет.');
   });
 
   it('процент округляется вниз: 26 из 29 это 89%, а не 90%', () => {
@@ -811,7 +818,7 @@ describe('надёжность и раннее планирование', () => 
     const miss = run([missed()], slots(9, 9));
     expect(miss.access).toMatchObject({ booked: 10, kept: 9, pct: 90 });
     expect(miss.counters.missedSlots).toBe(1);
-    expect(run([freeCancel()], slots(9, 9)).feed[0]).toMatchObject({ text: 'Выход отменён бесплатно', detail: 'В надёжности не учитывается.' });
+    expect(run([freeCancel()], slots(9, 9)).feed[0]).toMatchObject({ text: 'Выход отменён вовремя', detail: 'В надёжности не учитывается.' });
   });
 
   it('выход, который забрал коллега, в запланированные не входит', () => {
@@ -829,7 +836,7 @@ describe('надёжность и раннее планирование', () => 
     const one = run([missed()], slots(6, 6)).access;                 // 6 из 7: 85%
     expect(one).toMatchObject({ state: 'open', reason: 'spare', pct: 85, toRecover: 0 });
     expect(one.spare).toEqual({ total: 1, left: 0, text: 'Запасной пропуск: использован, вернётся через 4 недели' });
-    expect(one.sub).toBe('Надёжность выходов 85%, нужно 90%. Действует запасной пропуск: один пропуск за 4 недели планирование не останавливает.');
+    expect(one.sub).toBe('Надёжность выходов 85%, нужно 90%. Действует запасной пропуск: один пропуск за 4 недели паузу не включает. В проценте он считается.');
 
     const two = run([missed('Вт'), missed('Ср')], slots(6, 6)).access;   // второй пропуск уже останавливает
     expect(two).toMatchObject({ state: 'paused', reason: 'below', pct: 75 });
@@ -873,7 +880,7 @@ describe('надёжность и раннее планирование', () => 
     const after = run([shift('Пн')], ctx);
     expect(after.access).toMatchObject({ state: 'paused', toRecover: 40, warning: null });
     expect(after.feed.find((f) => f.kind === 'access')).toMatchObject({
-      text: 'Раннее планирование на паузе', detail: 'Надёжность выходов ниже 90%. Заказы и оплата не меняются.',
+      text: 'Раннее планирование на паузе', detail: 'Надёжность выходов ниже 90%. На заказы и ставку пауза не влияет.',
     });
   });
 
@@ -899,7 +906,7 @@ describe('надёжность и раннее планирование', () => 
     expect(free.counters.lateCancels).toBe(0);
     expect(free.access).toMatchObject({ booked: 10, kept: 10, pct: 100 });
     expect(free.feed.find((f) => f.text === 'Выход отменён позже срока')).toMatchObject({
-      kind: 'excused', detail: 'Не учтено: отмена после 6 рабочих дней подряд бесплатная',
+      kind: 'excused', detail: 'Не учтено: отмена после 6 рабочих дней подряд без последствий',
     });
     // Пять дней подряд — обычная поздняя отмена
     const five5 = run([...six.slice(0, 5), lateCancel('Сб')], slots(10, 10));
@@ -926,10 +933,10 @@ describe('пауза планирования после причины «Бол
     expect(s.counters.excused).toBe(1);
     expect(s.access.hold).toEqual({
       from: 'Вт', days: 3, daysLeft: 3, resumes: 'Пт',
-      text: 'После причины «Болею» планирование новых выходов приостановлено на 3 дня. Снова откроется в пятницу.',
+      text: 'После причины «Болею» новые выходы не планируются 3 дня со дня пропуска. Снова откроется в пятницу.',
     });
     expect(s.feed[0]).toMatchObject({ kind: 'access', text: 'Планирование новых выходов приостановлено', at: 'Вт' });
-    expect(s.feed[1]).toMatchObject({ kind: 'excused', text: 'Пропущенный выход', detail: 'Не учтено: заболел' });
+    expect(s.feed[1]).toMatchObject({ kind: 'excused', text: 'Пропущенный выход', detail: 'Не учтено: болею' });
   });
 
   it('пауза считается от сегодняшнего дня и заканчивается сама', () => {
@@ -979,11 +986,40 @@ describe('пауза планирования после причины «Бол
 /* ─────────────────────────── НЕ ПО МОЕЙ ВИНЕ ─────────────────────────── */
 
 describe('не по моей вине', () => {
+  it('запись магазина можно оспорить: снятое замечание возвращает смену без замечаний, снятая запись о таре — баллы за тару', () => {
+    const noted: CourierEvent = { type: 'shift_closed', at: 'Пн', clean: false, hours: 6 };
+    expect(disputeKind(noted, RULES)).toBe('store');
+    expect(disputeKind({ type: 'tare_returned', at: 'Пн', all: false }, RULES)).toBe('store');
+    expect(disputeKind(shift('Пн'), RULES)).toBeNull();
+    expect(disputeKind(tare('Пн'), RULES)).toBeNull();
+
+    const before = run([noted, { type: 'tare_returned', at: 'Пн', all: false }]);
+    expect(before.shifts[0]).toMatchObject({ base: 25, tare: 0, remark: 'store', total: 25 });
+    expect(before.feed.filter((f) => f.disputable).map((f) => f.text)).toEqual(['Тара возвращена не вся', 'Смена с замечанием']);
+
+    const after = run([{ ...noted, excused: 'store_error' }, { type: 'tare_returned', at: 'Пн', all: false, excused: 'other' }]);
+    expect(after.shifts[0]).toMatchObject({ base: 50, tare: 20, remark: null, total: 70 });
+    expect(after.counters.cleanShifts).toBe(1);
+    expect(after.feed.filter((f) => f.disputable)).toEqual([]);
+    expect(after.feed.find((f) => f.text === 'Смена без замечаний')).toMatchObject({ delta: 50, detail: 'Замечание магазина снято по заявке.' });
+    expect(after.feed.find((f) => f.text === 'Вся тара возвращена')).toMatchObject({ delta: 20, detail: 'Запись о таре исправлена по заявке.' });
+    expect(after.feed.reduce((sum, f) => sum + f.delta, 0)).toBe(after.weekPoints);
+
+    // Причина от другого спора запись магазина не снимает
+    expect(run([{ ...noted, excused: 'health' }]).shifts[0]).toMatchObject({ base: 25, remark: 'store' });
+    // Запись о таре в окне знака после снятия считается сданной тарой
+    const window = (excused?: 'store_error'): number => badge(run([
+      ...many(3, () => tare('Пн')), { type: 'tare_returned', at: 'Вт', all: false, ...(excused ? { excused } : {}) },
+    ], { shiftsBefore: 40 }), 'tare').done;
+    expect(window('store_error')).toBe(window() + 1);
+  });
+
   it('причина должна подходить к событию: списки причин лежат в правилах', () => {
     expect(RULES.disputes).toEqual({
       damage: ['packing', 'incident', 'weather', 'other'],
       order: ['customer', 'store_delay', 'app_failure', 'incident', 'weather', 'other'],
       slot: ['company', 'health', 'app_failure', 'weather', 'incident', 'other'],
+      store: ['store_error', 'other'],
     });
     expect(excuseOf(complaint('Пн', 'damage', 'packing'), RULES)).toBe('packing');
     expect(excuseOf(complaint('Пн', 'damage', 'customer'), RULES)).toBeNull();
@@ -1040,10 +1076,10 @@ describe('не по моей вине', () => {
       expect(x.notFound !== undefined, x.id).toBe(x.check === 'system');
     }
     expect(RULES.excuses.filter((x) => x.check === 'system').map((x) => x.id)).toEqual(['company', 'store_delay', 'app_failure', 'incident', 'weather']);
-    expect(RULES.excuses.filter((x) => x.check === 'curator').map((x) => x.id)).toEqual(['packing', 'customer', 'other']);
+    expect(RULES.excuses.filter((x) => x.check === 'curator').map((x) => x.id)).toEqual(['packing', 'customer', 'store_error', 'other']);
     const health = RULES.excuses.find((x) => x.id === 'health')!;
     expect(health.check).toBe('none');
-    expect(health.proof).toBe('справка не нужна; планирование новых выходов приостановится на 3 дня');
+    expect(health.proof).toBe('справка не нужна; 3 дня со дня пропуска новые выходы не планируются');
     for (const ids of Object.values(RULES.disputes)) for (const id of ids) expect(ALL_EXCUSES).toContain(id);
   });
 
@@ -1336,7 +1372,7 @@ describe('нагрузка', () => {
     const s = run([...week(7), five('Вс')]);
     const rest = s.feed.filter((f) => f.kind === 'rest');
     expect(rest).toHaveLength(1);
-    expect(rest[0]).toMatchObject({ at: 'Сб', text: '6 дней подряд', detail: 'Пора отдохнуть. Завтрашний выход можно отменить бесплатно в любой момент.' });
+    expect(rest[0]).toMatchObject({ at: 'Сб', text: '6 рабочих дней подряд', detail: 'Пора отдохнуть. Выход, запланированный на завтра, можно отменить без последствий.' });
     // Смена, оценка, ещё смена: вехи по-прежнему одна
     expect(run([...week(6), five('Сб'), shift('Вс'), five('Вс')]).feed.filter((f) => f.kind === 'rest')).toHaveLength(1);
     // Серия, набранная до журнала, вехой этой недели не становится
@@ -1344,7 +1380,7 @@ describe('нагрузка', () => {
     // Выход на воскресенье отменён, но курьер всё же вышел: подсказка вернулась, а веха прежняя
     const back = run([...week(6), freeCancel('Вс'), delivery('Вс')]);
     expect(back.load).toMatchObject({ daysInRow: 7, rest: true });
-    expect(back.feed.filter((f) => f.kind === 'rest').map((f) => [f.at, f.text])).toEqual([['Сб', '6 дней подряд']]);
+    expect(back.feed.filter((f) => f.kind === 'rest').map((f) => [f.at, f.text])).toEqual([['Сб', '6 рабочих дней подряд']]);
   });
 
   it('60 часов за неделю: та же подсказка об отдыхе с текстом про часы', () => {
@@ -1357,7 +1393,7 @@ describe('нагрузка', () => {
     // Когда сошлись обе причины, главной считаются дни подряд, и веха об отдыхе по-прежнему одна
     const both = run(week(7, 10));
     expect(both.load).toMatchObject({ hours: 70, rest: true, restReason: 'days' });
-    expect(both.feed.filter((f) => f.text.endsWith('за неделю') || f.text.endsWith('подряд')).map((f) => [f.at, f.text])).toEqual([['Сб', '6 дней подряд']]);
+    expect(both.feed.filter((f) => f.text.endsWith('за неделю') || f.text.endsWith('подряд')).map((f) => [f.at, f.text])).toEqual([['Сб', '6 рабочих дней подряд']]);
   });
 
   it('длина дня: от 8 часов строка о перерыве, от 10 часов совет закончить', () => {
@@ -1558,7 +1594,7 @@ describe('подсказки «Скоро»', () => {
     expect(tired.level.left).toBe(1);
     expect(tired.nudges).toEqual([]);
     expect(tired.summary).not.toContain('осталась');
-    expect(tired.summary).toContain('6 дней подряд. Пора отдохнуть. Завтрашний выход можно отменить бесплатно.');
+    expect(tired.summary).toContain('6 рабочих дней подряд. Пора отдохнуть. Выход, запланированный на завтра, можно отменить без последствий.');
   });
 });
 
@@ -1585,16 +1621,16 @@ describe('склонения при числах', () => {
     const text = (n: number): string => {
       const s = run([delivery('Пн')], { workedInRowBefore: n - 1 }, always);
       expect(s.load.daysInRow).toBe(n);
-      expect(s.summary).toContain(`${s.feed.find((f) => f.kind === 'rest')?.text ?? `${n} ${plural(n, 'день', 'дня', 'дней')} подряд`}.`);
-      return `${s.load.daysInRow} ${plural(n, 'день', 'дня', 'дней')} подряд`;
+      expect(s.summary).toContain(`${s.feed.find((f) => f.kind === 'rest')?.text ?? `${n} ${plural(n, 'рабочий день', 'рабочих дня', 'рабочих дней')} подряд`}.`);
+      return `${s.load.daysInRow} ${plural(n, 'рабочий день', 'рабочих дня', 'рабочих дней')} подряд`;
     };
-    expect(N.map(text)).toEqual(['1 день подряд', '2 дня подряд', '5 дней подряд', '11 дней подряд', '21 день подряд', '22 дня подряд']);
+    expect(N.map(text)).toEqual(['1 рабочий день подряд', '2 рабочих дня подряд', '5 рабочих дней подряд', '11 рабочих дней подряд', '21 рабочий день подряд', '22 рабочих дня подряд']);
     // Веха в ленте: первая смена после пяти дней делает шесть, а после двадцати — двадцать один
     const rest = (before: number): string => run([delivery('Пн')], { workedInRowBefore: before }).summary;
-    expect(rest(10)).toContain('11 дней подряд.');
-    expect(rest(20)).toContain('21 день подряд.');
-    expect(rest(21)).toContain('22 дня подряд.');
-    expect(run([shift('Пн')], { workedInRowBefore: 5 }).feed.find((f) => f.kind === 'rest')!.text).toBe('6 дней подряд');
+    expect(rest(10)).toContain('11 рабочих дней подряд.');
+    expect(rest(20)).toContain('21 рабочий день подряд.');
+    expect(rest(21)).toContain('22 рабочих дня подряд.');
+    expect(run([shift('Пн')], { workedInRowBefore: 5 }).feed.find((f) => f.kind === 'rest')!.text).toBe('6 рабочих дней подряд');
   });
 
   it('смены до уровня: осталась 1 смена, осталось 2 смены, 5 смен, 11 смен, осталась 21 смена, осталось 22 смены', () => {
@@ -1647,9 +1683,9 @@ describe('склонения при числах', () => {
     expect(run([], { shiftsBefore: 2 }, levels).access.sub).toBe('Первые 21 смена раннее планирование открыто без условий.');
     const hold = (days: number): string =>
       run([missed('Пн', 'health')], {}, withRules({ reliability: { ...RULES.reliability, sickHoldDays: days } })).access.hold!.text;
-    expect(hold(1)).toContain('приостановлено на 1 день. Снова откроется во вторник.');
-    expect(hold(2)).toContain('приостановлено на 2 дня. Снова откроется в среду.');
-    expect(hold(5)).toContain('приостановлено на 5 дней. Снова откроется в субботу.');
+    expect(hold(1)).toContain('не планируются 1 день со дня пропуска. Снова откроется во вторник.');
+    expect(hold(2)).toContain('не планируются 2 дня со дня пропуска. Снова откроется в среду.');
+    expect(hold(5)).toContain('не планируются 5 дней со дня пропуска. Снова откроется в субботу.');
   });
 });
 
@@ -1695,7 +1731,7 @@ describe('неделя словами', () => {
   it('называет поздние отмены и другие жалобы, знак получают, а не закрывают', () => {
     const s = run([lateCancel('Вт'), lateCancel('Ср'), complaint('Пн', 'other'), shift('Пн'), ...many(3, () => ({ type: 'mentored', at: 'Пн' }) as CourierEvent)]);
     expect(s.summary).toContain('За неделю: 2 поздние отмены, 1 другая жалоба.');
-    expect(s.summary).toContain('Новый знак: «Провёл новичков».');
+    expect(s.summary).toContain('Новый знак: «Наставник новичков».');
     expect(s.summary).not.toMatch(/[Зз]акрыто за неделю|упаковк/);
   });
 
@@ -1710,7 +1746,7 @@ describe('неделя словами', () => {
       .toContain('Раннее планирование открыто: действует запасной пропуск. Надёжность выходов 85%, нужно 90%.');
     expect(run([], { shiftsBefore: 22, slotsBefore: { booked: 10, kept: 5 } }).summary)
       .toContain('С 30-й смены раннее планирование зависит от надёжности. Сейчас 50%, нужно 90%.');
-    expect(run([missed('Вт', 'health')]).summary).toContain('планирование новых выходов приостановлено на 3 дня');
+    expect(run([missed('Вт', 'health')]).summary).toContain('новые выходы не планируются 3 дня со дня пропуска');
   });
 
   it('потолок часов назван словами', () => {
@@ -1792,7 +1828,7 @@ describe('правила как обязательство', () => {
     const r = RULES.reliability;
     // Причина «Болею» называет срок паузы
     const health = RULES.excuses.find((x) => x.id === 'health')!;
-    expect(health.proof).toContain(`на ${count(r.sickHoldDays, 'день', 'дня', 'дней')}`);
+    expect(health.proof).toContain(`${count(r.sickHoldDays, 'день', 'дня', 'дней')} со дня пропуска`);
     // Награда за уровень называет ту же смену, с которой уровень начинается
     for (const l of RULES.levels) {
       for (const n of (l.perk ?? '').match(/\d+/g) ?? []) expect(Number(n), l.name).toBe(l.from);
@@ -1806,7 +1842,7 @@ describe('правила как обязательство', () => {
     // Записи текущей версии в истории называют действующие числа
     const now = RULES.changes.filter((c) => c.version === RULES.version).map((c) => c.text).join(' ');
     expect(now).toContain(`от 0 до ${RULES.score.max}`);
-    expect(now).toContain(`приостановлено на ${count(r.sickHoldDays, 'день', 'дня', 'дней')}`);
+    expect(now).toContain(`не планируются ${count(r.sickHoldDays, 'день', 'дня', 'дней')} со дня пропуска`);
     expect(now).toContain(`первые ${count(RULES.levels[1].from, 'смена', 'смены', 'смен')}`);
     expect(r.spareMisses).toBe(1);
     expect(now).toContain('один пропуск за четыре недели');
@@ -1957,9 +1993,9 @@ describe('сценарии', () => {
     expect(badge(s, 'care')).toMatchObject({ earned: true, misses: 1 });
     expect(badge(s, 'tare')).toMatchObject({ earned: true, misses: 1 });
     expect(badge(s, 'local').done).toBe(193);
-    // Есть что оспорить: пропуск, жалоба и две оценки
+    // Есть что оспорить: пропуск, жалоба, две оценки и запись о таре
     expect(s.feed.filter((f) => f.disputable).map((f) => [f.at, f.text])).toEqual([
-      ['Чт', 'Оценка 1'], ['Чт', 'Оценка 2'], ['Чт', 'Жалоба на повреждение'], ['Вт', 'Пропущенный выход'],
+      ['Чт', 'Тара возвращена не вся'], ['Чт', 'Оценка 1'], ['Чт', 'Оценка 2'], ['Чт', 'Жалоба на повреждение'], ['Вт', 'Пропущенный выход'],
     ]);
   });
 

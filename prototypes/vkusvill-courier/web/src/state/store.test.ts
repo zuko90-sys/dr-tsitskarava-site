@@ -485,7 +485,7 @@ describe('запланированные выходы и инструменты 
     expect(snap().access.pct).toBe(100);
     expect(snap().shiftScore).toBe(score);
     expect(snap().load.rest).toBe(false);
-    expect(snap().feed.some((f) => f.at === 'Сб' && f.detail === 'Не учтено: отмена после 6 рабочих дней подряд бесплатная')).toBe(true);
+    expect(snap().feed.some((f) => f.at === 'Сб' && f.detail === 'Не учтено: отмена после 6 рабочих дней подряд без последствий')).toBe(true);
 
     // Повторное нажатие ничего не добавляет
     expect(st().restOffer).toBeNull();
@@ -747,6 +747,32 @@ describe('не по моей вине', () => {
     expect(st().appeals[1].note).toBeUndefined();
   });
 
+  it('запись магазина: заявка всегда уходит куратору, после согласия смена без замечания и тара засчитана', () => {
+    const before = snap();
+    const tareRow = rows().find((d) => d.kind === 'store')!;
+    expect(tareRow).toMatchObject({ label: 'Тара возвращена не вся', effect: 'за тару в эту смену нет баллов' });
+    // Причины от других споров к записи магазина не подходят
+    expect(contest(tareRow.index, 'health')).toBe(false);
+    expect(contest(tareRow.index, 'packing')).toBe(false);
+    expect(contest(tareRow.index, 'store_error')).toBe(true);
+    expect(st().appeals[0]).toEqual({ index: tareRow.index, reason: 'store_error', status: 'pending', by: 'curator' });
+    expect(snap().weekPoints).toBe(before.weekPoints);
+    expect(approveAppeal(tareRow.index)).toBe(true);
+    expect(st().events[tareRow.index]).toMatchObject({ type: 'tare_returned', all: false, excused: 'store_error' });
+    expect(snap().weekPoints).toBe(before.weekPoints + 20);
+    expect(rows().find((d) => d.index === tareRow.index)!.excused).toBe('store_error');
+    expect(snap().feed.find((f) => f.index === tareRow.index)).toMatchObject({ text: 'Вся тара возвращена', delta: 20 });
+
+    // Замечание магазина при закрытии пятничной смены
+    expect(nextDay('noted')).toBe(true);
+    const noted = rows().find((d) => d.kind === 'store' && d.label === 'Смена с замечанием')!;
+    const points = snap().weekPoints;
+    expect(contest(noted.index, 'other', 'Сумку сдал чистой, есть фото')).toBe(true);
+    expect(declineAppeal(noted.index, 'Запись о закрытии смены подтверждена фотографией.')).toBe(true);
+    expect(snap().weekPoints).toBe(points);
+    expect(rows().find((d) => d.index === noted.index)!.excused).toBeUndefined();
+  });
+
   it('куратор согласился: событие получает пометку, смена четверга снова без замечаний', () => {
     const before = snap();
     expect(before.shiftScore).toBe(72);
@@ -788,8 +814,8 @@ describe('не по моей вине', () => {
     expect(st().appeals).toHaveLength(1);
   });
 
-  it('готовых причин отказа три, и каждая проходит как письменная причина', () => {
-    expect(DECLINE_TEMPLATES).toHaveLength(3);
+  it('готовых причин отказа четыре, и каждая проходит как письменная причина', () => {
+    expect(DECLINE_TEMPLATES).toHaveLength(4);
     for (const text of DECLINE_TEMPLATES) expect(cleanNote(text)).toBe(text);
   });
 
@@ -1124,8 +1150,9 @@ describe('уроки новичка', () => {
     expect(lastEvent()).toEqual({ type: 'training', at: 'Чт', topic: ROOKIE_LESSONS[4] });
     expect(st().checklist).toEqual([0, 1, 2, 3, 4]);
     expect(snap().feed.find((f) => f.text === 'Урок пройден')).toMatchObject({ at: 'Чт', detail: ROOKIE_LESSONS[4] });
-    // Пятый урок даёт знак «Школа курьера»
-    expect(snap().feed[0]).toMatchObject({ kind: 'badge', text: 'Знак «Школа курьера»' });
+    // Уроки первых смен в знак «Школа курьера» не идут
+    expect(snap().feed.some((f) => f.kind === 'badge' && f.text === 'Знак «Школа курьера»')).toBe(false);
+    expect([...snap().badges, ...snap().earlyBadges].some((b) => b.id === 'school')).toBe(false);
     expect(passLesson(4)).toBe(false);
     expect(passLesson(0)).toBe(false);
     expect(passLesson(99)).toBe(false);
@@ -1822,10 +1849,10 @@ describe('симулятор: что изменилось', () => {
 
   it('если балл не изменился, строка называет причину', () => {
     expect(press('r1')).toBe('Балл смены не изменился: 96 · Не учтено: худшая оценка недели · Новая строка в «Событиях»');
-    expect(press('r3')).toBe('Балл смены не изменился: 96 · Баллы не снимаются · Новая строка в «Событиях»');
+    expect(press('r3')).toBe('Балл смены не изменился: 96 · Без баллов · Новая строка в «Событиях»');
     expect(press('c-late')).toBe('Балл смены не изменился: 96 · Не учитывается: время в пути зависит от сборки и маршрута · Новая строка в «Событиях»');
     expect(press('delivery')).toBe('Балл смены не изменился: 96 · Число доставок в балл не входит');
-    expect(press('client')).toBe('Балл смены не изменился: 96 · Баллов не даёт. Остаётся в «Тёплых словах» · Новая строка в «Событиях»');
+    expect(press('client')).toBe('Балл смены не изменился: 96 · Без баллов. Остаётся в «Тёплых словах» · Новая строка в «Событиях»');
     expect(press('helped')).toBe('Балл смены не изменился: 96 · Идёт в знак «Выручаю коллег» · Знак «Выручаю коллег»: 6 из 10 · Новая строка в «Событиях»');
     expect(press('lesson')).toBe('Балл смены не изменился: 96 · Урок баллов не даёт · Знак «Школа курьера»: 4 из 5 · Новая строка в «Событиях»');
   });
