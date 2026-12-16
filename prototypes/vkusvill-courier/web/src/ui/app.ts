@@ -410,7 +410,11 @@ export function start(root: HTMLElement): void {
       ui.badge = ui.badge === badge.dataset.badge ? null : badge.dataset.badge;
       paint(getState());
       // Пояснение стоит под сеткой знаков и на телефоне оказывается ниже края экрана
-      if (ui.badge) reveal(mount.querySelector<HTMLElement>('.badge__how:not([hidden])'), mount.querySelector<HTMLElement>('#viewport'));
+      if (ui.badge) {
+        const how = mount.querySelector<HTMLElement>('.badge__how:not([hidden])');
+        reveal(how, mount.querySelector<HTMLElement>('#viewport'));
+        if (how?.textContent) announce(how.textContent);
+      }
       return;
     }
 

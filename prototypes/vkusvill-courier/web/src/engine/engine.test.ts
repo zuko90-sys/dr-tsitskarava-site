@@ -1558,7 +1558,7 @@ describe('подсказки «Скоро»', () => {
     expect(tired.level.left).toBe(1);
     expect(tired.nudges).toEqual([]);
     expect(tired.summary).not.toContain('осталась');
-    expect(tired.summary).toContain('6 дней подряд. Пора отдохнуть: завтрашний выход можно отменить бесплатно.');
+    expect(tired.summary).toContain('6 дней подряд. Пора отдохнуть. Завтрашний выход можно отменить бесплатно.');
   });
 });
 
