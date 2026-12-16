@@ -74,7 +74,7 @@ h1,h2,h3{margin:0;font-family:var(--display);font-weight:600;letter-spacing:-.02
 p{margin:0}
 ul{margin:0;padding:0;list-style:none}
 button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:pointer}
-:focus-visible{outline:2.5px solid var(--green);outline-offset:2px;border-radius:8px}
+:focus-visible{outline:2.5px solid var(--green-deep);outline-offset:2px;border-radius:8px}
 .num{font-variant-numeric:tabular-nums}
 .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 
@@ -219,8 +219,9 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .btn:hover{border-color:var(--ink-3)}
 .btn:active{transform:translateY(1px)}
 .btn svg{width:15px;height:15px;flex:none}
-.btn--ok{background:var(--green);border-color:var(--green);color:var(--on-green)}
-.btn--ok:hover{border-color:var(--green-deep)}
+/* Зелёная кнопка на тёмно-зелёном: белый текст на светло-зелёном не дотягивает до 4,5:1 */
+.btn--ok{background:var(--green-deep);border-color:var(--green-deep);color:var(--surface)}
+.btn--ok:hover{border-color:var(--ink)}
 .btn--warn{border-color:var(--amber-line);color:var(--amber)}
 .card > .btn,.unlock__body > .btn{margin-top:12px}
 .unlock--warn .more{color:var(--amber);margin:0 0 -8px}
@@ -343,7 +344,7 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .entry:active{transform:translateY(1px)}
 .entry__head{display:flex;align-items:center;gap:9px}
 .entry__t{font-family:var(--display);font-size:18px;font-weight:600;letter-spacing:-.02em}
-.entry__new{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--on-green);background:var(--green-deep);padding:2px 8px;border-radius:99px}
+.entry__new{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--surface);background:var(--green-deep);padding:2px 8px;border-radius:99px}
 .entry__go{margin-left:auto;color:var(--green-deep);display:grid}
 .entry__go svg{width:20px;height:20px}
 .entry__grid{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:8px}
@@ -371,19 +372,19 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .track{position:relative;margin-top:14px;padding-top:30px}
 .track__here{
   position:absolute;top:0;left:var(--pos,0%);transform:translateX(-50%);
-  font-size:11.5px;font-weight:700;color:var(--on-green);background:var(--green-deep);
+  font-size:11.5px;font-weight:700;color:var(--surface);background:var(--green-deep);
   padding:3px 9px;border-radius:99px;white-space:nowrap;
 }
 .track__here::after{content:"";position:absolute;left:50%;top:100%;transform:translateX(-50%);border:5px solid transparent;border-top-color:var(--green-deep)}
 .track__line{position:absolute;left:0;right:0;top:51px;height:4px;border-radius:99px;background:var(--line)}
-.track__line i{display:block;height:100%;width:var(--pos,0%);border-radius:99px;background:var(--green)}
+.track__line i{display:block;height:100%;width:var(--pos,0%);border-radius:99px;background:var(--green-deep)}
 .track__marks{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
 .track__m{display:flex;flex-direction:column;align-items:center;gap:5px;min-height:44px;padding:9px 0 4px;border-radius:12px;color:var(--ink-3)}
 .track__dot{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--surface);border:2px solid var(--line)}
 .track__dot svg{width:13px;height:13px}
 .track__n{font-size:12.5px;font-weight:600}
 .track__m.is-done{color:var(--ink-2)}
-.track__m.is-done .track__dot{background:var(--green);border-color:var(--green);color:var(--on-green)}
+.track__m.is-done .track__dot{background:var(--green-deep);border-color:var(--green-deep);color:var(--surface)}
 .track__m[aria-selected="true"]{color:var(--ink)}
 .track__m[aria-selected="true"] .track__dot{box-shadow:0 0 0 4px var(--green-soft);border-color:var(--green-deep)}
 .track__box{
@@ -408,14 +409,14 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 }
 .check__i.done{color:var(--ink-2);cursor:default}
 .check__i.done:hover{background:none}
-.check__i.done .check__box{background:var(--green);border-color:var(--green);color:var(--on-green)}
+.check__i.done .check__box{background:var(--green-deep);border-color:var(--green-deep);color:var(--surface)}
 .check__i.done .check__box svg{width:12px;height:12px}
 
 /* Уровни */
 .levels{display:flex;flex-direction:column;margin-top:8px}
 .level{display:flex;align-items:flex-start;gap:11px;padding:9px 0;font-size:14px;color:var(--ink-2)}
 .level__pip{width:22px;height:22px;border-radius:50%;flex:none;margin-top:1px;border:2px solid var(--line);background:var(--surface);display:grid;place-items:center}
-.level.done .level__pip{background:var(--green);border-color:var(--green);color:var(--on-green)}
+.level.done .level__pip{background:var(--green-deep);border-color:var(--green-deep);color:var(--surface)}
 .level.done .level__pip svg{width:11px;height:11px}
 .level.now .level__pip{border-color:var(--green-deep);box-shadow:0 0 0 4px var(--green-soft)}
 .level.now .level__pip i{width:8px;height:8px;border-radius:50%;background:var(--green-deep);display:block}
@@ -440,7 +441,7 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
   text-align:center;transition:border-color .18s ease,background .18s ease;
 }
 .badge:hover{border-color:var(--green-line)}
-.badge[aria-expanded="true"]{border-color:var(--green-deep);background:var(--green-soft)}
+.badge[aria-expanded="true"]{border-color:var(--green-deep);box-shadow:0 0 0 3px var(--green-soft)}
 .badge__ic{position:relative;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:var(--green-soft);color:var(--green-deep)}
 .badge__ic svg{width:19px;height:19px}
 .badge__ok{position:absolute;right:-6px;top:-6px;width:17px;height:17px;border-radius:50%;display:grid;place-items:center;background:var(--green-deep);color:var(--surface);border:2px solid var(--surface)}
@@ -495,10 +496,10 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .mentor__btn{
   margin-left:auto;flex:none;display:grid;place-items:center;
   width:44px;height:44px;border-radius:14px;
-  background:var(--green);color:var(--on-green);
-  transition:transform .12s ease,background .15s ease;
+  background:var(--green-deep);color:var(--surface);
+  transition:transform .12s ease,opacity .15s ease;
 }
-.mentor__btn:hover{background:var(--green-deep);color:var(--surface)}
+.mentor__btn:hover{opacity:.88}
 .mentor__btn:active{transform:scale(.95)}
 .mentor__btn svg{width:19px;height:19px}
 
@@ -571,7 +572,7 @@ span.slot__pill{min-height:34px}
 .tab__dot{
   position:absolute;top:3px;left:calc(50% + 6px);
   min-width:17px;height:17px;padding:0 5px;border-radius:99px;
-  background:var(--berry);color:#fff;
+  background:var(--berry);color:var(--surface);
   font-size:11px !important;font-weight:700;line-height:17px;text-align:center;
 }
 .seg .tab__dot{top:-5px;left:auto;right:-3px}

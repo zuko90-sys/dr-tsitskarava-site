@@ -77,7 +77,7 @@ export function card(o: {
 }
 
 /** Полоса прогресса с подписью для скринридера. */
-export function bar(pct: number, label: string, tone?: Tone): string {
+function bar(pct: number, label: string, tone?: Tone): string {
   const value = Math.max(0, Math.min(100, Math.round(pct)));
   return `<div class="bar${tone === 'warn' ? ' bar--warn' : ''}" role="progressbar" aria-label="${esc(label)}" `
     + `aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}" style="--pct:${value}%">`
@@ -595,7 +595,9 @@ export function feed(o: {
     else days.push({ at: e.at, rows: [e] });
   }
   days.sort((a, b) => dayIndex(b.at) - dayIndex(a.at));
-  const shown = o.limit === null ? days : days.slice(0, o.limit);
+  // День с новым событием виден всегда, даже если он старше показанных
+  const limit = o.limit;
+  const shown = limit === null ? days : days.filter((d, i) => i < limit || d.rows.some(o.isNew));
 
   const row = (e: FeedEntry): string => {
     const dispute = e.index === undefined ? undefined : o.rows.find((d) => d.index === e.index);
@@ -885,8 +887,8 @@ export function rulesSheet(category: Category): string {
     + `<p class="sheet__lead">О любом изменении правил сообщаем не позже чем за ${days(RULES.noticeDays)} до начала.</p>`
 
     + rulesBlock('Балл смены', points
-      + text(`Одна закрытая смена даёт до ${RULES.score.max} баллов. Балл смены — это среднее за закрытые смены недели.`)
-      + text('Смена с замечанием — это замечание магазина при закрытии или учтённая жалоба за этот день. Жалоба на опоздание не учитывается.')
+      + text(`Одна закрытая смена даёт до ${RULES.score.max} баллов. Балл смены равен среднему за закрытые смены недели.`)
+      + text('Смена считается с замечанием, если есть замечание магазина при закрытии или учтённая жалоба за этот день. Жалоба на опоздание не учитывается.')
       + text(`Худшая оценка недели ниже ${RULES.ratings.dropWorstBelow} не учитывается. Баллы только прибавляются.`)
       + text('Баллов не дают сам выход, помощь коллеге, смена с новичком, «спасибо», урок и тест по ПДД.')
       + text('Выходы идут в надёжность, остальное идёт в знаки и в «Тёплые слова».'))
@@ -895,7 +897,7 @@ export function rulesSheet(category: Category): string {
       + RULES.levels.filter((l) => l.perk).map((l) => `<div class="rules__change"><span class="rules__date">${esc(l.name)}</span>`
         + `<span>${esc(l.perk ?? '')}</span></div>`).join('')
       + text(RULES.levelPerksNote)
-      + text(`Уровень считается по всем закрытым сменам. Первые ${first} — уровень «${RULES.levels[0].name}». Пропуск, жалоба и инцидент уровень не понижают.`))
+      + text(`Уровень считается по всем закрытым сменам. Первые ${first} идёт уровень «${RULES.levels[0].name}». Пропуск, жалоба и инцидент уровень не понижают.`))
 
     + rulesBlock('Знаки', RULES.badges.map((b) => `<div class="rules__change"><span class="rules__date">${esc(b.name)}</span>`
       + `<span>${esc(badgeHow(b))}</span></div>`).join('')
@@ -904,7 +906,7 @@ export function rulesSheet(category: Category): string {
         + `<span>${esc(badgeHow(b))}</span></div>`).join('')
       + text('Полученный знак остаётся навсегда. Знаки не обнуляются. Знака «без происшествий» нет.'))
 
-    + rulesBlock('Надёжность выходов и отмены', text(`Надёжность выходов — это доля отработанных выходов от запланированных за ${WINDOW}.`)
+    + rulesBlock('Надёжность выходов и отмены', text(`Надёжность выходов показывает долю отработанных выходов от запланированных за ${WINDOW}.`)
       + rule('Выход отработан', 'идёт в плюс')
       + rule('Бесплатная отмена', 'не учитывается')
       + rule('Поздняя отмена', LATE_WEIGHT)
@@ -934,7 +936,7 @@ export function rulesSheet(category: Category): string {
       + rule('Или', `с ${count(RULES.load.maxWeekHours, 'часа', 'часов', 'часов')} за неделю`)
       + rule('Напомнит о перерыве', `в смене от ${count(RULES.load.breakAfterHours, 'часа', 'часов', 'часов')}`)
       + rule('Посоветует закончить', `от ${count(RULES.load.stopAfterHours, 'часа', 'часов', 'часов')} за день`)
-      + text('Рабочий день — это день с закрытой сменой или доставкой.'))
+      + text('Рабочим считается день с закрытой сменой или доставкой.'))
 
     + rulesBlock('Не по моей вине', RULES.excuses.map((x) => `<div class="rules__row"><span>${esc(x.label)}</span><b class="rules__who">${CHECK_NAME[x.check]}</b></div>`).join('')
       + text('«Система» сверяет причину со своими данными за этот день. Если данных нет, заявку смотрит куратор.')
