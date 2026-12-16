@@ -55,11 +55,25 @@ describe('спорные события', () => {
     expect(found[0].kind).toBe('damage');
     expect(found[0].effect).toBe('смена этого дня считается с замечанием');
     expect(found[1].kind).toBe('order');
+    expect(found[1].effect).toBe('входит в среднюю оценку недели');
     expect(found[1].note).toBeUndefined();
     expect(found[2].effect).toBe('худшая оценка недели, сейчас не учитывается');
     expect(found[2].note).toBe('Если причина подтвердится, не будет учтена и следующая худшая оценка.');
     expect(found[3].kind).toBe('slot');
     expect(found[3].effect).toBe('учитывается в надёжности выходов');
+  });
+
+  it('отмену, бесплатную после рабочих дней подряд, оспаривать незачем: в списке её нет', () => {
+    start('steady');
+    nextDay('clean');                              // пятница отработана: шесть рабочих дней подряд
+    expect(snap().load.daysInRow).toBe(RULES.load.restAfterDays);
+    expect(exit('Сб').cancel).toBe('rest');
+    expect(cancelExit('Сб')).toBe(true);
+    const index = st().events.length - 1;
+    expect(lastEvent()).toEqual({ type: 'slot_missed', at: 'Сб', warnedAhead: true, late: true });
+    expect(rows().some((d) => d.index === index)).toBe(false);
+    expect(contest(index, 'health')).toBe(false);
+    expect(snap().access.pct).toBe(100);
   });
 
   it('уже снятые события остаются в списке с причиной', () => {
@@ -324,6 +338,12 @@ describe('запланированные выходы и инструменты 
     expect(exit('Сб').deadline).toEqual({ day: 'Пт', time: '10:00', passed: false });
     expect(st().nextExit?.at).toBe('Пт');
     expect(exitStart('10:00–17:00')).toBe(600);
+    // Длина выхода считается с точностью до получаса; перевёрнутое или пустое время длины не даёт
+    expect(exitHours('09:00–15:30')).toBe(6.5);
+    expect(exitHours('10:00–17:00')).toBe(7);
+    expect(exitHours('09:00–09:10')).toBe(0);
+    expect(exitHours('15:00–09:00')).toBe(0);
+    expect(exitHours('')).toBe(0);
     for (const sc of SCENARIOS) {
       start(sc.id);
       expect(st().exits.map((e) => e.at), sc.label).toEqual(sc.planned.map((p) => p.at));
@@ -405,6 +425,28 @@ describe('запланированные выходы и инструменты 
     expect(confirmAsk()).toBe(true);
     expect(st().ask).toBeNull();
     expect(exit('Пт').status).toBe('late');
+  });
+
+  it('вопрос об отмене не переживает уход с экрана и смену категории', () => {
+    askCancelExit('Пт');
+    setScreen('slots');
+    expect(st().ask).toBeNull();
+    askCancelExit('Пт');
+    setCategory('partner');
+    expect(st().ask).toBeNull();
+    expect(exit('Пт').status).toBe('planned');
+  });
+
+  it('когда журнал действий показа полон, ответ «да» ничего не меняет, а вопрос закрывается', () => {
+    while (toggleLeague()) { /* заполняем журнал действий до предела */ }
+    expect(can({ t: 'league' })).toBe(false);
+    expect(askCancelExit('Пт')).toBe(true);
+    expect(confirmAsk()).toBe(false);
+    expect(st().ask).toBeNull();
+    expect(exit('Пт').status).toBe('planned');
+    // Отмена последнего действия освобождает место в журнале
+    expect(undo()).toBe(true);
+    expect(can({ t: 'league' })).toBe(true);
   });
 
   it('передача спрашивает подтверждение: без ответа «да» выход не передаётся', () => {
@@ -998,6 +1040,17 @@ describe('отметка «Я в порядке»', () => {
     expect(st().incidents.map((i) => i.acked)).toEqual([false]);
   });
 
+  it('без номера отмечается последний неотмеченный инцидент, потом предыдущий', () => {
+    start('dip');
+    pushEvent({ type: 'incident' });
+    expect(st().incidents.map((i) => i.at)).toEqual(['Ср', 'Чт']);
+    expect(ackIncident()).toBe(true);
+    expect(st().incidents.map((i) => i.acked)).toEqual([false, true]);
+    expect(ackIncident()).toBe(true);
+    expect(st().incidents.map((i) => i.acked)).toEqual([true, true]);
+    expect(ackIncident()).toBe(false);
+  });
+
   it('в ровной неделе инцидентов нет, пока его не подали', () => {
     start('steady');
     expect(st().incidents).toEqual([]);
@@ -1491,6 +1544,17 @@ describe('непросмотренные записи ленты', () => {
     expect(snap().feed.filter((f) => isNewRow(f)).map((f) => f.text)).toEqual(['Помощь коллеге', 'Оценка 4']);
   });
 
+  it('первое же событие после просмотра подсвечено, а просмотренные строки нет', () => {
+    readAll();
+    pushEvent({ type: 'helped' });
+    setScreen('feed');
+    expect(st().freshFeed).toBe(1);
+    // Строка стоит ровно на границе: от неё зависит только это событие
+    expect(snap().feed[0]).toMatchObject({ text: 'Помощь коллеге', upTo: st().freshFrom });
+    expect(isNewRow(snap().feed[0])).toBe(true);
+    expect(snap().feed.slice(1).some((f) => isNewRow(f))).toBe(false);
+  });
+
   it('просмотренная строка, в которую свернулось новое событие, снова считается новой', () => {
     readAll();
     pushEvent({ type: 'rating', stars: 4 });
@@ -1579,6 +1643,21 @@ describe('непросмотренные записи ленты', () => {
     expect(st().unreadFeed).toBe(1);
     undo();
     expect(st().unreadFeed).toBe(0);
+  });
+
+  it('у каждого решения куратора свой номер: после просмотра первого новым считается только второе', () => {
+    start('dip');
+    const complaint = complaints()[0];
+    const rating = lowRatings()[0];
+    contest(complaint.index, 'packing');
+    contest(rating.index, 'customer');
+    approveAppeal(complaint.index);
+    readAll();                                     // первое решение просмотрено
+    declineAppeal(rating.index, DECLINE_TEMPLATES[1]);
+    expect(st().appeals.map((a) => a.decided)).toEqual([1, 2]);
+    expect(st().unreadFeed).toBe(1);
+    setScreen('feed');
+    expect(st().appeals.map((a) => isNewDecision(a))).toEqual([false, true]);
   });
 
   it('счётчик просмотренного переживает перезагрузку', () => {

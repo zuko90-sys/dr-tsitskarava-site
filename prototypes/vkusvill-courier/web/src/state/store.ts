@@ -903,6 +903,10 @@ export function loadString(raw: string | null): boolean {
   return true;
 }
 
+/**
+ * Открытие страницы: прочитать сохранённое состояние. Данные, не прошедшие
+ * проверку, loadString заменяет состоянием по умолчанию и сразу его записывает.
+ */
 function restore(): void {
   let raw: string | null = null;
   try {
@@ -911,10 +915,7 @@ function restore(): void {
   } catch {
     // Хранилища нет: начинаем со сценария по умолчанию
   }
-  if (!loadString(raw) && raw !== null) {
-    try { localStorage.removeItem(KEY); } catch { /* хранилище недоступно */ }
-    persist();
-  }
+  loadString(raw);
 }
 
 /* ─────────────────────────── ДЕЙСТВИЯ: МИР ─────────────────────────── */
