@@ -1,8 +1,8 @@
 import { count } from '../engine/text';
 import { SCENARIOS } from '../state/scenarios';
 import {
-  CATEGORIES, ROLES, getState, setCategory, setPanel, setRole, setScenario, setScreen,
-  type AppState, type Category, type PanelTab, type Role, type ScreenId,
+  CATEGORIES, ROLES, closeSheet, getState, openSheet, setCategory, setPanel, setRole, setScenario, setScreen,
+  type AppState, type Category, type PanelTab, type Role, type ScreenId, type SheetId,
 } from '../state/store';
 import { CATEGORY_NAME, esc } from './components';
 import { curatorPage } from './curator';
@@ -49,6 +49,8 @@ let dockOpen = false;
 let spotAt = 0;
 /** После перерисовки прокрутить страницу к экрану приложения. */
 let toPhone = false;
+/** После перерисовки прокрутить панель так, чтобы открытый шаг был виден целиком. */
+let toStep = false;
 
 interface Lit {
   query: string;
@@ -138,7 +140,7 @@ function stepItem(s: Step, i: number, at: number | null): string {
   return `<li class="step${on ? ' is-on' : ''}">`
     + `<button class="step__go" type="button" data-step="${i}"${on ? ' aria-current="step"' : ''}>${stepHead(s, i, at)}</button>`
     + body
-    + `<p class="step__why"><b>Почему так.</b> ${esc(on ? `${s.why} ${s.more}` : s.why)} ${src}</p>`
+    + `<p class="step__why"><span><b>Почему так.</b> ${esc(on ? `${s.why} ${s.more}` : s.why)}</span>${src}</p>`
     + nav
     + '</li>';
 }
@@ -227,6 +229,19 @@ export function settle(root: HTMLElement, sameScreen: boolean): void {
     toPhone = false;
     root.querySelector('#phone')?.scrollIntoView({ block: 'start', behavior: calm() ? 'auto' : 'smooth' });
   }
+  if (toStep) {
+    toStep = false;
+    const body = root.querySelector<HTMLElement>('.panel__body');
+    const step = body?.querySelector<HTMLElement>('.step.is-on');
+    if (body && step) {
+      const box = body.getBoundingClientRect();
+      const at = step.getBoundingClientRect();
+      // Шаг выше окна панели или не помещается снизу: ставим его к верхнему краю, если он длиннее окна
+      const down = at.bottom + 12 - box.bottom;
+      const up = at.top - 12 - box.top;
+      if (up < 0 || down > 0) body.scrollTop += up < 0 || at.height + 24 > box.height ? up : down;
+    }
+  }
   if (!lit) return;
   const age = performance.now() - lit.since;
   if (age > LIT_MS) { lit = null; return; }
@@ -249,6 +264,7 @@ function go(stepIndex: number, spotIndex: number): void {
     const target = openSpot(stepIndex, spotIndex);
     spotAt = spotIndex;
     introOpen = false;
+    toStep = true;
     light(target);
     if (target === null) { dockOpen = false; return; }
     if (narrow()) {
@@ -260,15 +276,24 @@ function go(stepIndex: number, spotIndex: number): void {
   if (getState().role !== 'courier') window.scrollTo(0, 0);
 }
 
-/** Показать в телефоне курьера экран и карточку: из строки «что изменилось», от куратора и руководителя. */
-function show(screen: ScreenId, card: string, category: Category | null): void {
+/**
+ * Показать в телефоне курьера экран, шторку и карточку: из строки «что изменилось»,
+ * от куратора и руководителя.
+ */
+function show(place: { screen: ScreenId; card: string; sheet: SheetId | null; category: Category | null }): void {
   const fromOtherRole = getState().role !== 'courier';
   host.act(() => {
     setRole('courier');
-    if (category) setCategory(category);
-    setScreen(screen);
-    light({ card, inSheet: false });
-    if (narrow()) toPhone = true;
+    if (place.category) setCategory(place.category);
+    setScreen(place.screen);
+    if (place.sheet) openSheet(place.sheet);
+    else closeSheet();
+    light({ card: place.card, inSheet: place.sheet !== null });
+    if (narrow()) {
+      // Шторке приложения нужна вся высота экрана
+      if (place.sheet) dockOpen = false;
+      toPhone = true;
+    }
   });
   if (fromOtherRole && !narrow()) window.scrollTo(0, 0);
 }
@@ -327,7 +352,13 @@ export function bindPresenter(root: HTMLElement, h: Host): void {
 
     const place = target.closest<HTMLElement>('[data-show-screen]');
     if (place?.dataset.showScreen) {
-      show(place.dataset.showScreen as ScreenId, place.dataset.showCard ?? '', (place.dataset.showCategory as Category | undefined) ?? null);
+      const d = place.dataset;
+      show({
+        screen: d.showScreen as ScreenId,
+        card: d.showCard ?? '',
+        sheet: (d.showSheet as SheetId | undefined) ?? null,
+        category: (d.showCategory as Category | undefined) ?? null,
+      });
       return;
     }
     if (target.closest('[data-demo-claim]')) {

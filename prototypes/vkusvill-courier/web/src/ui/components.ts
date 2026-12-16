@@ -1033,25 +1033,27 @@ export function appealSheet(o: {
         + (d.excused === undefined ? `<span class="dispute__m">${esc(cap(d.effect))}</span>` : '')
         + '</span>';
       const said = filed?.note ? `<span class="dispute__why">Твоё пояснение: «${esc(filed.note)}»</span>` : '';
+      // Адрес строки: по нему слой показа подсвечивает событие и решение куратора
+      const at = mark(`dispute-${d.index}`);
 
       if (d.excused !== undefined) {
         const label = reasonLabel(d.excused);
         if (filed?.by === 'system') {
-          return `<div class="dispute dispute--done">${head}${state(' dispute__state--ok', 'check', 'Подтверждено')}`
+          return `<div class="dispute dispute--done"${at}>${head}${state(' dispute__state--ok', 'check', 'Подтверждено')}`
             + `<span class="dispute__why">${esc(label)}. Подтверждено: ${esc(filed.found ?? 'данные системы')}. Событие не учитывается.</span>${said}</div>`;
         }
         if (filed?.by === 'curator') {
-          return `<div class="dispute dispute--done">${head}${state(' dispute__state--ok', 'check', 'Подтверждено')}`
+          return `<div class="dispute dispute--done"${at}>${head}${state(' dispute__state--ok', 'check', 'Подтверждено')}`
             + `<span class="dispute__why">${esc(label)}. Куратор подтвердил: не по твоей вине. Событие не учитывается.</span>${said}</div>`;
         }
         const why = filed?.by === 'rule'
           ? `${label}: ${excuseRule(d.excused)?.proof ?? ''}.`
           : d.excused === 'incident' ? 'Инцидент в этот день. Снято без заявки.' : `${label}.`;
-        return `<div class="dispute dispute--done">${head}${state(' dispute__state--ok', 'shield', 'Не учтено')}`
+        return `<div class="dispute dispute--done"${at}>${head}${state(' dispute__state--ok', 'shield', 'Не учтено')}`
           + `<span class="dispute__why">${esc(why)}</span>${said}</div>`;
       }
       if (filed?.status === 'declined') {
-        return `<div class="dispute dispute--filed">${head}${state('', 'x', 'Отказано')}`
+        return `<div class="dispute dispute--filed"${at}>${head}${state('', 'x', 'Отказано')}`
           + `<span class="dispute__why">${esc(reasonLabel(filed.reason))}. Отказано: ${esc(filed.reply ?? '')}</span>`
           + '<span class="dispute__why">Можно не согласиться: напиши на Горячую линию.</span>'
           + `${said}</div>`;
@@ -1060,11 +1062,11 @@ export function appealSheet(o: {
         const where = filed.missed
           ? `Система не нашла ${filed.missed}. Заявка передана куратору.`
           : 'Заявка у куратора.';
-        return `<div class="dispute dispute--filed">${head}${state('', 'clock', 'На рассмотрении')}`
+        return `<div class="dispute dispute--filed"${at}>${head}${state('', 'clock', 'На рассмотрении')}`
           + `<span class="dispute__why">${esc(reasonLabel(filed.reason))}. ${esc(where)} ${esc(APPEAL_TERM)}</span>${said}</div>`;
       }
       if (o.picked === d.index) {
-        return `<div class="dispute dispute--open">${head}`
+        return `<div class="dispute dispute--open"${at}>${head}`
           + (d.note ? `<span class="dispute__why">${esc(d.note)}</span>` : '')
           + '<p class="dispute__ask">Что случилось?</p>'
           + '<div class="reasons">'
@@ -1082,7 +1084,7 @@ export function appealSheet(o: {
           + `<button class="btn" type="button" data-pick="${d.index}">Свернуть</button>`
           + '</div>';
       }
-      return `<div class="dispute">${head}`
+      return `<div class="dispute"${at}>${head}`
         + (d.note ? `<span class="dispute__why">${esc(d.note)}</span>` : '')
         + `<button class="btn btn--warn" type="button" data-pick="${d.index}">Указать причину</button>`
         + '</div>';

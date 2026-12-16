@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SCENARIOS } from '../state/scenarios';
-import { SCREENS, TOUR_STEPS, getState, loadString, setCategory, setRole } from '../state/store';
+import { SCREENS, TOUR_STEPS, decideQueue, getState, loadString, setCategory, setRole } from '../state/store';
+import { CURATOR_UNDO } from './curator';
 import { freshUi, renderScreen, renderSheet } from './screens';
 import { TOUR, openAppealDemo, openSpot } from './tour';
 
@@ -79,5 +80,15 @@ describe('маршрут показа', () => {
     expect(s.picked).not.toBeNull();
     // Раскрыто событие с причиной, которую проверяет куратор
     expect(phone()).toContain('Повреждено при сборке или упаковке в магазине');
+  });
+});
+
+describe('роль «Куратор»', () => {
+  it('кнопка отмены на странице куратора узнаёт своё решение по подписи хранилища', () => {
+    loadString(null);
+    const first = getState().queue.find((q) => q.status === 'pending');
+    expect(first).toBeDefined();
+    expect(decideQueue(first!.id, true)).toBe(true);
+    expect(getState().undoLabel).toBe(CURATOR_UNDO);
   });
 });

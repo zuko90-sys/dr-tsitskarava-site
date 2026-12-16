@@ -403,14 +403,13 @@ export function eventsTab(s: AppState = getState()): string {
   ];
 
   return '<div class="evs">'
-    + '<div class="evs__note" role="status" aria-live="polite">'
-    + '<p class="evs__cap">Что изменилось</p>'
+    + '<div class="evs__note"><p class="evs__cap">Что изменилось</p>'
+    + (last?.place
+      ? `<button class="evs__show" type="button" data-show-screen="${esc(last.place.screen)}" data-show-card="${esc(last.place.card)}">Показать в телефоне</button>`
+      : '')
     + (last
-      ? `<p class="evs__text"><b>${esc(last.label)}.</b> ${esc(last.text)}</p>`
-        + (last.place
-          ? `<button class="evs__show" type="button" data-show-screen="${esc(last.place.screen)}" data-show-card="${esc(last.place.card)}">Показать в телефоне</button>`
-          : '')
-      : '<p class="evs__text evs__text--empty">Нажмите событие. Оно попадёт в неделю курьера, и цифры в телефоне пересчитаются.</p>')
+      ? `<p class="evs__text" role="status" aria-live="polite"><b>${esc(last.label)}.</b> ${esc(last.text)}</p>`
+      : '<p class="evs__text evs__text--empty" role="status" aria-live="polite">Нажмите событие. Оно попадёт в неделю курьера, и цифры в телефоне пересчитаются.</p>')
     + '</div>'
     + `<ul class="evs__stats">${stats.map(([k, v]) => `<li><span>${esc(k)}</span><b class="num">${esc(v)}</b></li>`).join('')}</ul>`
     + simGroups(s).map((g) => '<section class="evs__group">'

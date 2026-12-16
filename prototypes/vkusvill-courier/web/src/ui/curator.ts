@@ -1,7 +1,7 @@
 import { DAY_NAMES } from '../engine/days';
 import { RULES } from '../engine/rules';
 import { count, low } from '../engine/text';
-import { DECLINE_TEMPLATES, NOTE_MAX, type QueueItem } from '../state/appeals';
+import { DECLINE_TEMPLATES, NOTE_MAX, ownQueueIndex, type QueueItem } from '../state/appeals';
 import { decideQueue, type AppState } from '../state/store';
 import { esc } from './components';
 import { icon } from './icons';
@@ -17,6 +17,9 @@ import type { Host } from './presenter';
 let declining: string | null = null;
 /** Куратор нажал «Отказать» с пустой причиной. */
 let blank = false;
+
+/** Как хранилище называет последнее действие, если это решение куратора: см. labelOf в store.ts. */
+export const CURATOR_UNDO = 'решение куратора';
 
 const TERM = `${count(RULES.appeals.targetDays, 'рабочий день', 'рабочих дня', 'рабочих дней')}, `
   + `предел ${count(RULES.appeals.maxDays, 'день', 'дня', 'дней')}`;
@@ -65,12 +68,13 @@ function claim(q: QueueItem): string {
     + '</div></li>';
 }
 
-/** У решённой заявки курьера из показа: где он видит ответ. */
+/** У решённой заявки курьера из показа: кнопка открывает его телефон на этой заявке. */
 function seen(q: QueueItem): string {
-  if (!q.own) return '';
+  const index = ownQueueIndex(q.id);
+  if (index === null) return '';
   return '<div class="claim__actions">'
-    + `<button class="btn" type="button" data-show-screen="feed" data-show-card="feed-${esc(q.at)}">Показать в телефоне курьера</button>`
-    + '</div>';
+    + `<button class="btn" type="button" data-show-screen="week" data-show-sheet="appeal" data-show-card="dispute-${index}">`
+    + 'Показать в телефоне курьера</button></div>';
 }
 
 /** Чего в очереди не хватает и как это получить. */
@@ -90,8 +94,8 @@ function howTo(queue: QueueItem[]): string {
 
 export function curatorPage(state: AppState): string {
   const stats = state.appealStats;
-  const pending = state.queue.filter((q) => q.status === 'pending');
-  const decided = state.queue.filter((q) => q.status !== 'pending');
+  const pending = state.queue.filter((q) => q.status === 'pending').length;
+  const decided = state.queue.length - pending;
   const tiles: [string, string][] = [
     [String(stats.month), 'обращений за месяц'],
     [String(stats.upheld), 'решено в пользу курьера'],
@@ -105,17 +109,15 @@ export function curatorPage(state: AppState): string {
     + '<p class="desk__lead">Сюда приходят заявки «Не по моей вине», которые система не подтвердила сама. '
     + 'Куратор соглашается или отказывает с письменной причиной. Курьер видит решение сразу.</p>'
     + `<ul class="tiles">${tiles.map(([v, k]) => `<li class="tile"><b class="num">${esc(v)}</b><span>${esc(k)}</span></li>`).join('')}</ul>`
-    + `<p class="desk__note">Счётчики меняются от решений на этой странице. Срок ответа: ${TERM}. Все числа здесь: пример.</p>`
+    + `<p class="desk__note">Счётчики меняются от решений на этой странице. Срок ответа: ${TERM}. Числа и имена здесь вымышлены.</p>`
 
-    + `<h3 class="desk__h">Ждут ответа: ${pending.length}</h3>`
+    // Решённая заявка остаётся на своём месте: результат виден там же, где нажата кнопка
+    + `<h3 class="desk__h">Ждут ответа: ${pending}${decided > 0 ? ` · решено в показе: ${decided}` : ''}</h3>`
     + howTo(state.queue)
-    + (pending.length > 0 ? `<ul class="queue">${pending.map(claim).join('')}</ul>` : '')
-    + (decided.length > 0
-      ? `<h3 class="desk__h">Решено в показе: ${decided.length}</h3><ul class="queue">${decided.map(claim).join('')}</ul>`
-      : '')
-    + (state.canUndo
-      ? '<div class="desk__foot"><button class="btn btn--stack" type="button" data-sim="undo"><span>Отменить последнее</span>'
-        + `${state.undoLabel ? `<span class="btn__s">${esc(state.undoLabel)}</span>` : ''}</button></div>`
+    + `<ul class="queue">${state.queue.map(claim).join('')}</ul>`
+    // Отменить здесь можно только своё решение: действия курьера отменяются во вкладке «События»
+    + (state.canUndo && state.undoLabel === CURATOR_UNDO
+      ? '<div class="desk__foot"><button class="btn" type="button" data-sim="undo">Отменить последнее решение</button></div>'
       : '')
     + '</section></main>';
 }
