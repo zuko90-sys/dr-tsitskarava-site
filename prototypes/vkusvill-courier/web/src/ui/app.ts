@@ -280,6 +280,14 @@ function stepSection(delta: number): boolean {
   return true;
 }
 
+/** Событие в шторке раскрыто: список причин виден целиком, фокус на первой причине. */
+function showOpenDispute(): void {
+  const open = mount.querySelector<HTMLElement>('.dispute--open');
+  if (!open) return;
+  open.querySelector<HTMLElement>('button.reason, textarea')?.focus({ preventScroll: true });
+  reveal(open, mount.querySelector<HTMLElement>('.sheet__body'));
+}
+
 /** Закрыть то, что сейчас поверх экрана: вопрос о выходе или шторку. */
 function closeTop(): void {
   if (getState().ask) dismissAsk();
@@ -313,18 +321,14 @@ export function start(root: HTMLElement): void {
     if (dispute) {
       const index = Number(dispute.dataset.dispute);
       batch(() => { openSheet('appeal'); pickDispute(index); });
+      showOpenDispute();
       return;
     }
     const pick = target.closest<HTMLElement>('[data-pick]');
     if (pick) {
       const index = Number(pick.dataset.pick);
       pickDispute(index);
-      // Событие раскрыто: список причин виден целиком, фокус на первой причине
-      if (getState().picked === index) {
-        const open = mount.querySelector<HTMLElement>('.dispute--open');
-        open?.querySelector<HTMLElement>('button.reason, textarea')?.focus({ preventScroll: true });
-        reveal(open, mount.querySelector<HTMLElement>('.sheet__body'));
-      }
+      if (getState().picked === index) showOpenDispute();
       return;
     }
     const reason = target.closest<HTMLElement>('[data-reason]');
