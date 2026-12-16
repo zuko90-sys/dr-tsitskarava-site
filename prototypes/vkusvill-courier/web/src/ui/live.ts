@@ -76,6 +76,19 @@ export function placeToast(): void {
   t.style.bottom = `${Math.min(bottom, window.innerHeight - 60)}px`;
 }
 
+/**
+ * Убрать сообщение сразу. Оно относилось к экрану под ним: когда поверх
+ * открывается шторка или вместо телефона встаёт страница другой роли,
+ * старое сообщение закрывало бы чужие кнопки.
+ */
+export function clearToast(): void {
+  const t = toastEl;
+  if (!t) return;
+  window.clearTimeout(timer);
+  t.classList.remove('is-on');
+  t.textContent = '';
+}
+
 /** Короткое сообщение поверх экрана приложения: что сейчас произошло. Переживает перерисовку. */
 export function toast(text: string): void {
   const t = toastEl;

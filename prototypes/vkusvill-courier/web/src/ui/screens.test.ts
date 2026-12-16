@@ -699,6 +699,20 @@ describe('нажатия в телефоне и вокруг него', () => {
     expect(getState()).toMatchObject({ day: 'Чт', canUndo: false });
   });
 
+  it('сообщение о прошлом действии убирается, когда открывается шторка или страница другой роли', () => {
+    const message = (): string => plain(document.querySelector('.toast')?.textContent);
+    setScenario('steady');
+    setScreen('slots');
+    click('[data-exit-confirm="Пт"]');
+    expect(message()).toBe('Выход подтверждён.');
+    click('[data-exit-hand="Пт"]');
+    expect(message()).toBe('');
+    click('[data-ask-yes]');
+    expect(message()).toBe('Выход передаётся. Пока его не взяли, он остаётся за тобой.');
+    click('[data-role="curator"]');
+    expect(message()).toBe('');
+  });
+
   it('первые смены: дорожка с шестью отметками, урок из списка ложится в «События»', () => {
     setScenario('rookie');
     const card = cardText('first-shifts');

@@ -10,7 +10,7 @@ import {
 import { esc } from './components';
 import { bindCurator } from './curator';
 import { icon } from './icons';
-import { announce, installLive, placeToast, toast } from './live';
+import { announce, clearToast, installLive, placeToast, toast } from './live';
 import { bindPresenter, collapsePanel, page, settle, type Host } from './presenter';
 import {
   SECTIONS, TABS, freshUi, headOf, inSection, nowLabel, renderReminder, renderScreen, renderSheet,
@@ -189,6 +189,8 @@ function paint(state: AppState): void {
   const focused = focusKey(document.activeElement);
   // Шторка открывается: запоминаем, откуда, чтобы вернуть туда фокус
   if (sheet !== null && last.sheet === null) last.opener = focused;
+  // Сообщение о прошлом действии не должно закрывать кнопки новой шторки или страницы другой роли
+  if ((sheet !== null && sheet !== last.sheet) || (screen === null && last.screen !== null)) clearToast();
   // Прокрутка панелей слоя показа и недописанный текст в полях
   const kept = new Map<string, number>();
   mount.querySelectorAll<HTMLElement>('[data-keep]').forEach((el) => kept.set(el.dataset.keep ?? '', el.scrollTop));
