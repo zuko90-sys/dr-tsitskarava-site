@@ -255,7 +255,7 @@ export function load(l: LoadState, offer: ExitView | null): string {
   const warn = advice.length > 0;
   return `<section class="card${warn ? ' card--warn' : ' card--flat'}" data-card="load">`
     + '<h3 class="card__label">Нагрузка и отдых</h3>'
-    + advice.map((t) => `<p class="card__title">${esc(t)}</p>`).join('')
+    + advice.map((t, i) => (i === 0 ? `<p class="card__title">${esc(t)}</p>` : `<p class="card__note">${esc(t)}</p>`)).join('')
     + rows
     + (warn ? '' : `<p class="card__note">После ${REST_DAYS} подряд или ${count(l.maxHours, 'часа', 'часов', 'часов')} за неделю приложение предложит отдохнуть.</p>`)
     + action
@@ -613,7 +613,7 @@ export function feed(o: {
       if (filed?.status === 'pending') {
         action = `<span class="feed__state">${icon('clock', 2)}На рассмотрении</span>`;
       } else if (filed?.status === 'declined') {
-        action = `<span class="feed__state">${icon('x', 2)}Отказано: ${esc(filed.reply ?? '')} Не согласен — напиши на Горячую линию.</span>`;
+        action = `<span class="feed__state">${icon('x', 2)}Отказано: ${esc(filed.reply ?? '')} Можно не согласиться: напиши на Горячую линию.</span>`;
       } else if (e.disputable) {
         action = `<button class="feed__btn" type="button" data-dispute="${dispute.index}">Не по моей вине</button>`;
       }
@@ -627,6 +627,7 @@ export function feed(o: {
       + `<span class="feed__t">${voided ? `<s>${title}</s>` : title}${o.isNew(e) ? '<span class="sr"> (новое)</span>' : ''}</span>`
       + ref
       + (e.detail ? `<span class="feed__sub">${esc(e.detail)}</span>` : '')
+      + (filed?.note ? `<span class="feed__sub">Твоё пояснение: «${esc(filed.note)}»</span>` : '')
       + action
       + '</span>' + value + '</li>';
   };
@@ -749,7 +750,7 @@ export function exitCard(o: {
     + `<h3 class="card__title">${esc(cap(exitWhen(e)))}, <span class="num">${esc(e.time)}</span></h3>`
     + `<p class="card__note">${esc(lines.join(' '))}</p>`
     + '<div class="actions">'
-    + (e.status === 'confirmed' ? '' : `<button class="btn btn--ok" type="button" data-exit-confirm="${esc(e.at)}">Подтверждаю</button>`)
+    + (e.status === 'confirmed' ? '' : `<button class="btn btn--ok" type="button" data-exit-confirm="${esc(e.at)}">${e.status === 'handing' ? 'Оставить за собой' : 'Подтверждаю'}</button>`)
     + (self && e.status !== 'handing' ? `<button class="btn" type="button" data-exit-hand="${esc(e.at)}">Передать коллеге</button>` : '')
     + (self ? `<button class="btn" type="button" data-exit-cancel="${esc(e.at)}">Отменить</button>` : '')
     + '</div>'
@@ -888,8 +889,7 @@ export function rulesSheet(category: Category): string {
       + text('Смена с замечанием — это замечание магазина при закрытии или учтённая жалоба за этот день. Жалоба на опоздание не учитывается.')
       + text(`Худшая оценка недели ниже ${RULES.ratings.dropWorstBelow} не учитывается. Баллы только прибавляются.`)
       + text('Баллов не дают сам выход, помощь коллеге, смена с новичком, «спасибо», урок и тест по ПДД.')
-      + text('Выходы идут в надёжность, остальное идёт в знаки и в «Тёплые слова».')
-      + text(`${NO_EFFECT} балл смены не влияет.`))
+      + text('Выходы идут в надёжность, остальное идёт в знаки и в «Тёплые слова».'))
 
     + rulesBlock('Уровни', RULES.levels.map((l, i) => rule(l.name, levelFrom(l.from, i === 0))).join('')
       + RULES.levels.filter((l) => l.perk).map((l) => `<div class="rules__change"><span class="rules__date">${esc(l.name)}</span>`
@@ -924,7 +924,7 @@ export function rulesSheet(category: Category): string {
         + rule(`Первые ${first}`, 'открыто без условий')
         + rule('Новичка предупредим о надёжности', `с ${R.rookieWarnFrom}-й смены`)
         + rule('Пауза планирования после причины «Заболел»', days(R.sickHoldDays))
-        + text('Запасной пропуск: один пропуск раннее планирование не останавливает. Порог одинаковый для всех.')
+        + text('Запасной пропуск раннее планирование не останавливает. Порог одинаковый для всех.')
         + text('Пауза временная: старые пропуски выходят из расчёта. На заказы и оплату пауза не влияет.'))
       : rulesBlock('Планирование выходов', text(category === 'partner'
         ? 'Выходы тебе назначает твоя компания. Раннего планирования нет.'
@@ -939,7 +939,7 @@ export function rulesSheet(category: Category): string {
     + rulesBlock('Не по моей вине', RULES.excuses.map((x) => `<div class="rules__row"><span>${esc(x.label)}</span><b class="rules__who">${CHECK_NAME[x.check]}</b></div>`).join('')
       + text('«Система» сверяет причину со своими данными за этот день. Если данных нет, заявку смотрит куратор.')
       + text(`${APPEAL_TERM} Пока ответа нет, событие учитывается как раньше.`)
-      + text('Куратор может отказать только с письменной причиной. Не согласен — напиши на Горячую линию.')
+      + text('Куратор может отказать только с письменной причиной. Можно не согласиться: напиши на Горячую линию.')
       + text(`Жалобы и оценки ниже ${RULES.ratings.lowBelow} за день инцидента не учитываются без заявки.`)
       + excusesByKind.map(([k, v]) => `<div class="rules__change"><span class="rules__date">${esc(k)}</span><span>${esc(v)}.</span></div>`).join('')
       + (category === 'partner' ? text('Решения о сменах и оплате принимает твоя компания.') : ''))
@@ -948,15 +948,15 @@ export function rulesSheet(category: Category): string {
       + text(`Заказы первых ${count(RULES.levels[1]?.from ?? 0, 'смены', 'смен', 'смен')} в цель не входят. Число заказов не считается.`))
 
     + (self
-      ? rulesBlock('Лига, по желанию', rule('Включает и выключает', 'сам курьер')
+      ? rulesBlock('Лига, по желанию', rule('Кто включает и выключает', 'только ты')
         + rule('Что видно', 'только своя треть')
         + text(`Сравнивается средний балл смены за ${count(RULES.league.windowWeeks, 'законченную неделю', 'законченные недели', 'законченных недель')}.`)
-        + text(`Мест и имён нет. ${NO_EFFECT} лига не влияет. Первые ${first} лиги нет.`))
+        + text(`Мест и имён нет. Первые ${first} лиги нет.`))
       : rulesBlock('Лига', text('Для этой категории лиги нет.')))
 
     + rulesBlock('Чего в правилах нет', '<ul class="rules__none">'
       + ['Скорости доставки, времени в пути и числа заказов.',
-        'Вычетов: баллы только прибавляются.',
+        'Отрицательных баллов: баллы только прибавляются.',
         'Знаков и серий, которые обнуляются.',
         `Влияния балла, уровня, знаков и лиги на выходы, заказы и оплату.`,
         'Последствий за инцидент.',
@@ -994,8 +994,8 @@ export function reliabilitySheet(a: AccessState, category: Category, rookieShift
         + text('Порог одинаковый для всех. Пауза временная: старые пропуски выходят из расчёта.')
         + text('На заказы и оплату пауза не влияет.'))
       : rulesBlock('Для твоей категории', text(`Надёжность показана справочно. ${NO_EFFECT} не влияет.`)))
-    + rulesBlock('Когда пропуск не считается', text('Выход отменила компания. Сбой приложения. Штормовое предупреждение. Инцидент. Болезнь, справка не нужна.')
-      + text('Укажи причину в «Не по моей вине».')
+    + rulesBlock('Когда пропуск не считается', text(`${excusesFor('slot').filter((x) => x.id !== 'other').map((x) => x.label).join('. ')}.`)
+      + text('Причину можно указать в «Не по моей вине».')
       + `<button class="btn btn--warn" type="button" data-sheet-open="appeal">${icon('shield', 2)}Не по моей вине</button>`);
   return sheet('Как считается надёжность', body, 'reliability');
 }
@@ -1042,7 +1042,7 @@ export function appealSheet(o: {
       if (filed?.status === 'declined') {
         return `<div class="dispute dispute--filed">${head}${state('', 'x', 'Отказано')}`
           + `<span class="dispute__why">${esc(reasonLabel(filed.reason))}. Отказано: ${esc(filed.reply ?? '')}</span>`
-          + '<span class="dispute__why">Не согласен — напиши на Горячую линию.</span>'
+          + '<span class="dispute__why">Можно не согласиться: напиши на Горячую линию.</span>'
           + `${said}</div>`;
       }
       if (filed) {

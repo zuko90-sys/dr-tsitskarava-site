@@ -134,7 +134,6 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 }
 
 .hint{font-size:12.5px;color:var(--ink-3);text-align:center;max-width:44ch;flex:none}
-.hint kbd{font:inherit;font-size:11.5px;border:1px solid var(--line);background:var(--surface);border-radius:5px;padding:1px 6px;color:var(--ink-2)}
 
 /* ─────────────────────────────  ЭКРАН ПРИЛОЖЕНИЯ  ───────────────────────────── */
 
@@ -201,6 +200,7 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 .card--warn .card__label{color:var(--amber)}
 .card__title{font-family:var(--display);font-size:16px;font-weight:600;letter-spacing:-.02em;line-height:1.25;margin-top:7px}
 .card__title--lg{font-size:20px}
+.card__title .num{white-space:nowrap}
 .card__note{font-size:14px;color:var(--ink-2);margin-top:8px;line-height:1.45}
 .card__note b{color:var(--ink);font-weight:600}
 .card__sub{font-size:12.5px;font-weight:600;color:var(--ink-3);margin-top:14px}
@@ -538,14 +538,14 @@ button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:p
 
 /* Выходы следующей недели */
 .slots{display:flex;flex-direction:column;gap:4px;margin-top:8px}
-.slot{display:flex;align-items:center;gap:10px;min-height:48px;padding:2px 2px 2px 12px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
-.slot__day{width:26px;flex:none;font-size:14px;font-weight:600}
+.slot{display:flex;align-items:center;gap:8px;min-height:48px;padding:2px 2px 2px 10px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
+.slot__day{width:24px;flex:none;font-size:14px;font-weight:600}
 .slot__time{flex:1;min-width:0;display:flex;flex-direction:column;font-size:14px;line-height:1.25}
 .slot__time .num{white-space:nowrap}
-.slot__tag{font-size:11.5px;color:var(--ink-3)}
+.slot__tag{font-size:11.5px;color:var(--ink-3);white-space:nowrap}
 .slot__pill{
   flex:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;
-  min-height:44px;min-width:112px;padding:6px 12px;border-radius:12px;white-space:nowrap;
+  min-height:44px;min-width:106px;padding:6px 9px;border-radius:12px;white-space:nowrap;
   font-size:12.5px;font-weight:600;
   background:var(--green-soft);color:var(--green-deep);border:1px solid var(--green-line);
 }
@@ -574,7 +574,7 @@ span.slot__pill{min-height:34px}
   background:var(--berry);color:#fff;
   font-size:11px !important;font-weight:700;line-height:17px;text-align:center;
 }
-.seg .tab__dot{top:4px;left:auto;right:3px}
+.seg .tab__dot{top:-5px;left:auto;right:-3px}
 
 /* ═══════════════════ События ═══════════════════ */
 .feed{display:flex;flex-direction:column;margin-top:8px}

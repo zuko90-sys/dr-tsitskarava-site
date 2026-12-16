@@ -292,7 +292,7 @@ export function start(root: HTMLElement): void {
     if (exitCancel?.dataset.exitCancel) { askCancelExit(exitCancel.dataset.exitCancel); return; }
     if (target.closest('[data-ask-yes]')) {
       const ask = getState().ask;
-      if (confirmAsk() && ask?.kind === 'hand') toast('Выход видят курьеры магазина. Пока его не взяли, он остаётся за тобой.');
+      if (confirmAsk() && ask?.kind === 'hand') toast('Выход передаётся. Пока его не взяли, он остаётся за тобой.');
       return;
     }
     if (target.closest('[data-ask-no]')) { dismissAsk(); return; }

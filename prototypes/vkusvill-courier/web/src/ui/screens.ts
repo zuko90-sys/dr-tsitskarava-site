@@ -217,6 +217,7 @@ function week(state: AppState, ui: Ui): string {
 
   const text = summaryOf(state);
   parts.push(C.summary(text.lead, text.full, ui.summary));
+  parts.push(C.note('Доход и чаевые за неделю смотри в «Мои доходы» в профиле.'));
   parts.push(C.rulesLink());
   return parts.join('');
 }
