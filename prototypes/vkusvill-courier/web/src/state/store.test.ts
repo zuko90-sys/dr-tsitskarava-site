@@ -478,9 +478,16 @@ describe('запланированные выходы и инструменты 
     expect(snap().access.pct).toBe(100);
   });
 
-  it('итог дня убирает напоминание', () => {
+  it('итог дня убирает напоминание, и выход, который взял коллега, тоже', () => {
     remind('day');
     nextDay('clean');
+    expect(st().reminder).toBeNull();
+
+    start('steady');
+    handExit('Пт');
+    remind('day');                                // выход ещё за курьером: напоминание приходит
+    expect(st().reminder?.exit.status).toBe('handing');
+    colleagueTook();
     expect(st().reminder).toBeNull();
   });
 
@@ -924,6 +931,21 @@ describe('очередь куратора и счётчики обращений
     expect(st().queue.find((q) => q.id === 'q2')).toMatchObject({ status: 'declined', reply: DECLINE_TEMPLATES[1] });
     expect(st().appealStats).toMatchObject({ upheld: 15, answered: 41 });
     expect(decideQueue('q9', true)).toBe(false);               // такой заявки нет
+  });
+
+  it('средний срок ответа учитывает, сколько дней ждала заявка', () => {
+    // Заявка-пример ждала два дня: 78 дней на 39 ответов
+    decideQueue('q2', true);
+    expect(st().appealStats).toMatchObject({ answered: 39, avgDays: 2, avgText: '2,0' });
+    // Заявке курьера отвечают в день подачи: 78 дней на 40 ответов
+    const target = complaints()[0];
+    contest(target.index, 'packing');
+    approveAppeal(target.index);
+    expect(st().appealStats).toMatchObject({ answered: 40, avgDays: 2, avgText: '2,0' });
+    decideQueue('q1', false, DECLINE_TEMPLATES[0]);
+    decideQueue('q3', true);
+    // 81 день на 42 ответа
+    expect(st().appealStats).toMatchObject({ month: 42, upheld: 16, answered: 42, avgDays: 1.9, avgText: '1,9' });
   });
 
   it('отказ по заявке курьера через очередь требует причину и не трогает событие', () => {
@@ -1626,7 +1648,7 @@ describe('симулятор: состав кнопок', () => {
     const [todayGroup, dayGroup, exits] = simGroups();
     expect(todayGroup.label).toBe('Сегодня, воскресенье');
     expect(dayGroup.label).toBe('Следующий день');
-    expect(dayGroup.note).toBe('Неделя закончилась. Чтобы начать заново, сбрось сценарий.');
+    expect(dayGroup.note).toBe('Неделя закончилась. Чтобы начать заново, нажмите «Сбросить сценарий».');
     expect(dayGroup.buttons.every((b) => !b.enabled)).toBe(true);
     expect(exits.buttons.every((b) => !b.enabled)).toBe(true);
     expect(exits.note).toBe('Выходов на этой неделе больше нет.');

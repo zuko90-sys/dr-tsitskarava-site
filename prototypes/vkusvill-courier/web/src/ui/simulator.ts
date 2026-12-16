@@ -63,7 +63,7 @@ const pct = (n: number | null): string => (n === null ? '—' : `${n}%`);
 const noDot = (text: string): string => text.replace(/\.$/, '');
 
 /** Как читать сравнение: для события дня важно объяснить, почему балл остался прежним. */
-interface Reading {
+export interface Reading {
   /** Нажато событие дня: если балл и надёжность прежние, сказать об этом и назвать причину. */
   explain?: boolean;
   /** Причина словами кнопки. Без неё причина берётся из строки ленты у самого события. */
@@ -285,7 +285,7 @@ function groupHead(id: GroupId, s: AppState): { label: string; note: string } {
     return { label: `Сегодня, ${dayName(s.day)}`, note: note[s.dayKind] };
   }
   if (id === 'day') {
-    if (s.next === null) return { label: 'Следующий день', note: 'Неделя закончилась. Чтобы начать заново, сбрось сценарий.' };
+    if (s.next === null) return { label: 'Следующий день', note: 'Неделя закончилась. Чтобы начать заново, нажмите «Сбросить сценарий».' };
     const exit = s.next.exit;
     const plan = exit?.active ? `Запланирован выход ${exit.time}.` : 'Выхода на этот день нет.';
     return s.pending

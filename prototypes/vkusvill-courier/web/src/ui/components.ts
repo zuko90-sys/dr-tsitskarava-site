@@ -133,12 +133,12 @@ export function badges(label: string, items: BadgeState[], boxId: string): strin
     + `</div><div class="badge__how" id="${esc(boxId)}" data-how-box hidden></div></div>`;
 }
 
-/** Тёплые слова: комплименты клиентов и спасибо с точки. Баллов не стоят — потому им и верят. */
+/** Тёплые слова: комплименты и спасибо клиентов, спасибо коллег. Баллов за них нет. */
 export function praise(items: Praise[]): string {
   if (items.length === 0) return '';
   return '<div class="card"><p class="card__label">Тёплые слова за неделю</p><div class="chips">'
     + items.map((p) => `<span class="chip">${icon('heart', 2)}${esc(p.label)}<b class="num">× ${p.count}</b></span>`).join('')
-    + '</div><p class="card__note">Комплименты оставляют клиенты, «спасибо» пишут коллеги. '
+    + '</div><p class="card__note">Комплименты и «спасибо» оставляют клиенты, «спасибо» пишут и коллеги. '
     + 'Их видишь только ты, баллов за них нет.</p></div>';
 }
 
